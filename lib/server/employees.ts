@@ -2,9 +2,10 @@ import { and, asc, eq, isNull, like, or } from "drizzle-orm";
 import type { Db } from "../db";
 import { employees, sessions, transactions, users } from "../db/schema";
 import { balanceSql } from "./balance";
-import { AppError } from "./errors";
+import { AppError, isUniqueConstraint, uniqueViolationOn } from "./errors";
 import { toLatinDigits } from "../format";
-import { expectedAmountToman, type EmployeeCreateInput, type EmployeeUpdateInput } from "../validation";
+import { type EmployeeCreateInput, type EmployeeUpdateInput } from "../validation";
+import { amountTomanFor } from "./settings";
 import type { EmployeeDto, UserRole } from "../dto";
 import { createUserAccount } from "./auth";
 
@@ -23,13 +24,13 @@ const employeeColumns = {
 
 type AccountWriter = Pick<Db, "insert" | "update" | "select">;
 
-export function listEmployees(db: Db, query = ""): EmployeeDto[] {
+export async function listEmployees(db: Db, query = ""): Promise<EmployeeDto[]> {
   const q = toLatinDigits(query).trim();
   const search = q
     ? or(like(employees.fullName, `%${q}%`), like(employees.personnelCode, `%${q}%`))
     : undefined;
 
-  return db
+  const rows = await db
     .select(employeeColumns)
     .from(employees)
     .leftJoin(transactions, eq(transactions.employeeId, employees.id))
@@ -37,11 +38,13 @@ export function listEmployees(db: Db, query = ""): EmployeeDto[] {
     .where(search ? and(notDeleted, search) : notDeleted)
     .groupBy(employees.id)
     .orderBy(asc(employees.personnelCode))
-    .all() as EmployeeDto[];
+    .all();
+
+  return rows as EmployeeDto[];
 }
 
-export function getEmployee(db: Db, id: number): EmployeeDto {
-  const row = db
+export async function getEmployee(db: Db, id: number): Promise<EmployeeDto> {
+  const row = await db
     .select(employeeColumns)
     .from(employees)
     .leftJoin(transactions, eq(transactions.employeeId, employees.id))
@@ -54,12 +57,10 @@ export function getEmployee(db: Db, id: number): EmployeeDto {
 }
 
 function rethrowUnique(error: unknown): never {
-  const code = String((error as { code?: string })?.code ?? "");
-  const message = String((error as { message?: string })?.message ?? "");
-  if (code.includes("SQLITE_CONSTRAINT_UNIQUE") && message.includes("users.mobile")) {
+  if (uniqueViolationOn(error, "users.mobile")) {
     throw new AppError("duplicate_mobile", "این شماره موبایل قبلاً ثبت شده است.", 409);
   }
-  if (code.includes("SQLITE_CONSTRAINT_UNIQUE")) {
+  if (isUniqueConstraint(error)) {
     throw new AppError("duplicate_personnel_code", "این کد پرسنلی قبلاً ثبت شده است.", 409);
   }
   throw error;
@@ -67,38 +68,41 @@ function rethrowUnique(error: unknown): never {
 
 type AccountInput = { mobile: string; role: UserRole };
 
-function syncEmployeeAccount(
+async function syncEmployeeAccount(
   db: AccountWriter,
   employeeId: number,
   fullName: string,
   account: AccountInput | undefined,
-): void {
-  const existing = db.select({ id: users.id }).from(users).where(eq(users.employeeId, employeeId)).get();
+): Promise<void> {
+  const existing = await db.select({ id: users.id }).from(users).where(eq(users.employeeId, employeeId)).get();
 
   if (existing) {
     if (!account) {
-      db.update(users).set({ fullName }).where(eq(users.id, existing.id)).run();
+      await db.update(users).set({ fullName }).where(eq(users.id, existing.id)).run();
       return;
     }
-    db.update(users)
+    await db
+      .update(users)
       .set({ fullName, mobile: account.mobile, role: account.role })
       .where(eq(users.id, existing.id))
       .run();
     return;
   }
 
-  if (account) createUserAccount(db, { fullName, mobile: account.mobile, role: account.role, employeeId });
+  if (account) {
+    await createUserAccount(db, { fullName, mobile: account.mobile, role: account.role, employeeId });
+  }
 }
 
 function accountInput(input: { mobile?: string; role?: UserRole }): AccountInput | undefined {
   return input.mobile ? { mobile: input.mobile, role: input.role ?? "viewer" } : undefined;
 }
 
-export function createEmployee(db: Db, input: EmployeeCreateInput): EmployeeDto {
+export async function createEmployee(db: Db, input: EmployeeCreateInput): Promise<EmployeeDto> {
   let createdId = 0;
   try {
-    db.transaction((tx) => {
-      const inserted = tx
+    createdId = await db.transaction(async (tx) => {
+      const inserted = await tx
         .insert(employees)
         .values({
           fullName: input.fullName,
@@ -109,23 +113,26 @@ export function createEmployee(db: Db, input: EmployeeCreateInput): EmployeeDto 
         })
         .returning({ id: employees.id })
         .all();
-      createdId = inserted[0].id;
+      const id = inserted[0].id;
 
-      syncEmployeeAccount(tx, createdId, input.fullName, accountInput(input));
+      await syncEmployeeAccount(tx, id, input.fullName, accountInput(input));
 
       const initial = input.initialTokens ?? 0;
       if (initial > 0) {
-        tx.insert(transactions)
+        await tx
+          .insert(transactions)
           .values({
-            employeeId: createdId,
+            employeeId: id,
             type: "grant",
             tokens: initial,
-            amountToman: expectedAmountToman(initial),
+            amountToman: await amountTomanFor(tx, initial),
             description: "موجودی اولیه",
             createdAt: new Date(),
           })
           .run();
       }
+
+      return id;
     });
   } catch (error) {
     rethrowUnique(error);
@@ -134,13 +141,18 @@ export function createEmployee(db: Db, input: EmployeeCreateInput): EmployeeDto 
   return getEmployee(db, createdId);
 }
 
-export function updateEmployee(db: Db, id: number, input: EmployeeUpdateInput): EmployeeDto {
-  const current = db.select({ id: employees.id }).from(employees).where(and(eq(employees.id, id), notDeleted)).get();
+export async function updateEmployee(db: Db, id: number, input: EmployeeUpdateInput): Promise<EmployeeDto> {
+  const current = await db
+    .select({ id: employees.id })
+    .from(employees)
+    .where(and(eq(employees.id, id), notDeleted))
+    .get();
   if (!current) throw new AppError("employee_not_found", "همکار مورد نظر پیدا نشد.", 404);
 
   try {
-    db.transaction((tx) => {
-      tx.update(employees)
+    await db.transaction(async (tx) => {
+      await tx
+        .update(employees)
         .set({
           fullName: input.fullName,
           personnelCode: input.personnelCode,
@@ -150,7 +162,7 @@ export function updateEmployee(db: Db, id: number, input: EmployeeUpdateInput): 
         .where(eq(employees.id, id))
         .run();
 
-      syncEmployeeAccount(tx, id, input.fullName, accountInput(input));
+      await syncEmployeeAccount(tx, id, input.fullName, accountInput(input));
     });
   } catch (error) {
     rethrowUnique(error);
@@ -159,43 +171,43 @@ export function updateEmployee(db: Db, id: number, input: EmployeeUpdateInput): 
   return getEmployee(db, id);
 }
 
-export function deleteEmployee(db: Db, id: number): void {
+export async function deleteEmployee(db: Db, id: number): Promise<void> {
   const now = new Date();
-  db.transaction((tx) => {
-    const current = tx
+  await db.transaction(async (tx) => {
+    const current = await tx
       .select({ id: employees.id, fullName: employees.fullName })
       .from(employees)
       .where(and(eq(employees.id, id), notDeleted))
       .get();
     if (!current) throw new AppError("employee_not_found", "همکار مورد نظر پیدا نشد.", 404);
 
-    const balance = Number(
-      tx
-        .select({ balance: balanceSql })
-        .from(transactions)
-        .where(eq(transactions.employeeId, current.id))
-        .get()?.balance ?? 0,
-    );
+    const balanceRow = await tx
+      .select({ balance: balanceSql })
+      .from(transactions)
+      .where(eq(transactions.employeeId, current.id))
+      .get();
+    const balance = Number(balanceRow?.balance ?? 0);
 
     if (balance > 0) {
-      tx.insert(transactions)
+      await tx
+        .insert(transactions)
         .values({
           employeeId: current.id,
           type: "spend",
           tokens: balance,
-          amountToman: expectedAmountToman(balance),
+          amountToman: await amountTomanFor(tx, balance),
           description: `توکن‌های "${current.fullName}" به دلیل حذف کاربر پاک شد.`,
           createdAt: now,
         })
         .run();
     }
 
-    const account = tx.select({ id: users.id }).from(users).where(eq(users.employeeId, current.id)).get();
+    const account = await tx.select({ id: users.id }).from(users).where(eq(users.employeeId, current.id)).get();
     if (account) {
-      tx.delete(sessions).where(eq(sessions.userId, account.id)).run();
-      tx.delete(users).where(eq(users.id, account.id)).run();
+      await tx.delete(sessions).where(eq(sessions.userId, account.id)).run();
+      await tx.delete(users).where(eq(users.id, account.id)).run();
     }
 
-    tx.update(employees).set({ deletedAt: now }).where(eq(employees.id, current.id)).run();
+    await tx.update(employees).set({ deletedAt: now }).where(eq(employees.id, current.id)).run();
   });
 }

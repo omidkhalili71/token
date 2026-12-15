@@ -8,8 +8,7 @@ import { Field, inputClass } from "@/components/field";
 import { MinusIcon, PlusIcon } from "@/components/icons";
 import { Modal } from "@/components/modal";
 import { useToast } from "@/components/toast";
-import { useTransactionMutation } from "@/lib/client/queries";
-import { TOKEN_VALUE_TOMAN } from "@/lib/config";
+import { useSettings, useTransactionMutation } from "@/lib/client/queries";
 import { formatNumber, formatToman } from "@/lib/format";
 import { transactionCreateSchema, type TransactionCreateInput } from "@/lib/validation";
 import type { EmployeeDto, TransactionType } from "@/lib/dto";
@@ -27,6 +26,8 @@ export function TransactionModal({
   const maxTokens = isSpend ? employee.balance : 100000;
   const toast = useToast();
   const mutation = useTransactionMutation();
+  const settings = useSettings();
+  const tokenValue = settings.data?.tokenValueToman ?? null;
   const [amountEdited, setAmountEdited] = useState(false);
 
   const schema = useMemo(
@@ -60,7 +61,7 @@ export function TransactionModal({
       employeeId: employee.id,
       type: mode,
       tokens: 1,
-      amountToman: isSpend ? TOKEN_VALUE_TOMAN : undefined,
+      amountToman: undefined,
       description: "",
     },
   });
@@ -68,9 +69,9 @@ export function TransactionModal({
   const tokens = watch("tokens");
 
   useEffect(() => {
-    if (!isSpend || amountEdited || !Number.isFinite(tokens)) return;
-    setValue("amountToman", Math.max(1, Math.trunc(tokens)) * TOKEN_VALUE_TOMAN);
-  }, [isSpend, amountEdited, tokens, setValue]);
+    if (!isSpend || amountEdited || tokenValue === null || !Number.isFinite(tokens)) return;
+    setValue("amountToman", Math.max(1, Math.trunc(tokens)) * tokenValue);
+  }, [isSpend, amountEdited, tokenValue, tokens, setValue]);
 
   function step(delta: number) {
     const current = Number(getValues("tokens"));
@@ -175,7 +176,13 @@ export function TransactionModal({
 
           <div className="order-4">
             {isSpend ? (
-              <Field label="مبلغ (تومان)" htmlFor="amountToman" required error={errors.amountToman?.message}>
+              <Field
+                label="مبلغ (تومان)"
+                htmlFor="amountToman"
+                required
+                error={errors.amountToman?.message}
+                hint={tokenValue === null ? "در حال خواندن مبلغ مبنا…" : undefined}
+              >
                 <input
                   {...amountField}
                   id="amountToman"
@@ -197,9 +204,13 @@ export function TransactionModal({
                   id="amount-preview"
                   className="block w-full rounded-xl bg-canvas/70 px-4 py-2.5 text-sm font-bold ring-1 ring-line"
                 >
-                  {formatToman((Number.isFinite(tokens) ? Math.max(1, Math.trunc(tokens)) : 1) * TOKEN_VALUE_TOMAN)}
+                  {tokenValue === null
+                    ? "…"
+                    : formatToman((Number.isFinite(tokens) ? Math.max(1, Math.trunc(tokens)) : 1) * tokenValue)}
                 </output>
-                <p className="mt-1.5 text-xs text-muted">مبلغ به‌صورت خودکار محاسبه و ثبت می‌شود.</p>
+                <p className="mt-1.5 text-xs text-muted">
+                  مبلغ بر اساس مبلغ مبنا به‌صورت خودکار محاسبه و ثبت می‌شود.
+                </p>
               </Field>
             )}
           </div>
@@ -214,7 +225,7 @@ export function TransactionModal({
         <div className="mt-6 flex flex-col gap-3 sm:flex-row">
           <button
             type="submit"
-            disabled={pending}
+            disabled={pending || tokenValue === null}
             className="rounded-xl bg-primary px-6 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-primary-hover disabled:cursor-wait disabled:opacity-70 sm:min-w-44"
           >
             {pending ? "در حال ثبت…" : "ثبت تراکنش"}

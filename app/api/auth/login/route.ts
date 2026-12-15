@@ -9,6 +9,6 @@ export const dynamic = "force-dynamic";
 export async function POST(req: Request) {
   return route(async () => {
     const input = loginSchema.parse(await readJson(req));
-    return Response.json(authenticate(getDb(), input));
+    return Response.json(await authenticate(getDb(), input));
   });
 }

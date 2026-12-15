@@ -1,40 +1,49 @@
-import fs from "node:fs";
-import path from "node:path";
-import Database from "better-sqlite3";
-import { drizzle, type BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
+import { createClient, type Client } from "@libsql/client";
+import { drizzle, type LibSQLDatabase } from "drizzle-orm/libsql";
 import * as schema from "./schema";
 
-export const DATA_DIR = path.join(process.cwd(), "data");
-export const DB_FILE = process.env.DATABASE_FILE ?? path.join(DATA_DIR, "app.db");
+export type Db = LibSQLDatabase<typeof schema>;
 
-export type Db = BetterSQLite3Database<typeof schema> & { $client: Database.Database };
+const cache = globalThis as unknown as { __tokenDashboardDb?: { client: Client; db: Db } };
 
-export function openDatabase(file: string | ":memory:" = DB_FILE): Database.Database {
-  if (file !== ":memory:") {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
+/** آدرس‌های `file:` و `:memory:` داخل خود libsql اجرا می‌شوند و به token نیاز ندارند (dev و تست). */
+function isLocalUrl(url: string): boolean {
+  return url === ":memory:" || url.startsWith("file:");
+}
+
+export function createTursoClient(
+  url = (process.env.TURSO_DATABASE_URL ?? "").trim(),
+  authToken = (process.env.TURSO_AUTH_TOKEN ?? "").trim(),
+): Client {
+  if (!url) {
+    throw new Error("TURSO_DATABASE_URL تنظیم نشده است؛ آن را در .env.local بگذارید (مثلاً libsql://<db>.turso.io).");
   }
-  const sqlite = new Database(file);
-  sqlite.pragma("journal_mode = WAL");
-  sqlite.pragma("foreign_keys = ON");
-  return sqlite;
+  if (!isLocalUrl(url) && !authToken) {
+    throw new Error("TURSO_AUTH_TOKEN تنظیم نشده است؛ بدون آن اتصال به Turso رد می‌شود.");
+  }
+  return isLocalUrl(url) ? createClient({ url }) : createClient({ url, authToken });
 }
 
-export function createDb(file: string | ":memory:" = DB_FILE): Db {
-  return drizzle(openDatabase(file), { schema });
+export function createDb(client: Client): Db {
+  return drizzle(client, { schema });
 }
-
-const globalCache = globalThis as unknown as { __tokenDashboardDb?: Db };
 
 export function getDb(): Db {
-  if (!globalCache.__tokenDashboardDb) {
-    globalCache.__tokenDashboardDb = createDb();
+  if (!cache.__tokenDashboardDb) {
+    const client = createTursoClient();
+    cache.__tokenDashboardDb = { client, db: createDb(client) };
   }
-  return globalCache.__tokenDashboardDb;
+  return cache.__tokenDashboardDb.db;
+}
+
+export function getDbClient(): Client {
+  getDb();
+  return cache.__tokenDashboardDb!.client;
 }
 
 export function closeDb(): void {
-  const db = globalCache.__tokenDashboardDb;
-  if (!db) return;
-  db.$client.close();
-  delete globalCache.__tokenDashboardDb;
+  const entry = cache.__tokenDashboardDb;
+  if (!entry) return;
+  entry.client.close();
+  delete cache.__tokenDashboardDb;
 }

@@ -6,17 +6,23 @@ import { ActionMenu } from "@/components/action-menu";
 import { Avatar } from "@/components/avatar";
 import { ChangePasswordModal } from "@/components/change-password-modal";
 import { ChevronDownIcon } from "@/components/icons";
+import { ClearTransactionsModal } from "@/components/clear-transactions-modal";
+import { TokenValueModal } from "@/components/token-value-modal";
 import { useToast } from "@/components/toast";
 import { Badge } from "@/components/ui";
 import { signOut } from "@/lib/client/session";
-import { useAuth } from "@/lib/client/use-auth";
+import { useAuth, useCan } from "@/lib/client/use-auth";
 import { ROLE_LABELS } from "@/lib/permissions";
 
 export function DashboardHeader() {
   const router = useRouter();
   const toast = useToast();
   const { user } = useAuth();
+  const canEditSettings = useCan("settings:write");
+  const canReset = useCan("data:reset");
   const [passwordOpen, setPasswordOpen] = useState(false);
+  const [tokenValueOpen, setTokenValueOpen] = useState(false);
+  const [resetOpen, setResetOpen] = useState(false);
   const name = user?.fullName ?? "همکار";
   const roleLabel = user ? ROLE_LABELS[user.role] : null;
 
@@ -48,11 +54,15 @@ export function DashboardHeader() {
           panelClassName="w-48"
           entries={[
             { label: "تغییر رمز عبور", run: () => setPasswordOpen(true) },
+            ...(canEditSettings ? [{ label: "مبلغ مبنا", run: () => setTokenValueOpen(true) }] : []),
+            ...(canReset ? [{ label: "پاک کردن تراکنش‌ها", danger: true, run: () => setResetOpen(true) }] : []),
             { label: "خروج", danger: true, run: () => void onSignOut() },
           ]}
         />
 
         {passwordOpen ? <ChangePasswordModal onClose={() => setPasswordOpen(false)} /> : null}
+        {tokenValueOpen ? <TokenValueModal onClose={() => setTokenValueOpen(false)} /> : null}
+        {resetOpen ? <ClearTransactionsModal onClose={() => setResetOpen(false)} /> : null}
       </div>
     </header>
   );

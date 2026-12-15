@@ -99,6 +99,10 @@ export const loginSchema = z
   })
   .strict();
 
+export const forgotPasswordSchema = z
+  .object({ identifier: loginSchema.shape.identifier })
+  .strict();
+
 export const changePasswordSchema = z
   .object({
     currentPassword: passwordField("رمز عبور فعلی الزامی است."),
@@ -113,6 +117,16 @@ export const changePasswordSchema = z
     message: "تکرار رمز عبور جدید با رمز جدید مطابقت ندارد.",
     path: ["confirmPassword"],
   });
+
+export const settingsUpdateSchema = z
+  .object({
+    tokenValueToman: z
+      .number("مبلغ مبنا باید عدد باشد.")
+      .int("مبلغ مبنا باید عدد صحیح باشد.")
+      .min(1, "مبلغ مبنا باید بزرگ‌تر از صفر باشد.")
+      .max(1000000000, "مبلغ مبنا حداکثر می‌تواند ۱٬۰۰۰٬۰۰۰٬۰۰۰ تومان باشد."),
+  })
+  .strict();
 
 export const refreshSchema = z
   .object({ refreshToken: z.string({ error: "توکن تازه‌سازی الزامی است." }).trim().min(1) })
@@ -152,8 +166,10 @@ export type EmployeeCreateInput = z.infer<typeof employeeCreateSchema>;
 export type EmployeeUpdateInput = z.infer<typeof employeeUpdateSchema>;
 export type TransactionCreateInput = z.infer<typeof transactionCreateSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;
+export type ForgotPasswordInput = z.infer<typeof forgotPasswordSchema>;
 export type ChangePasswordInput = z.infer<typeof changePasswordSchema>;
+export type SettingsUpdateInput = z.infer<typeof settingsUpdateSchema>;
 
-export function expectedAmountToman(tokens: number): number {
-  return tokens * TOKEN_VALUE_TOMAN;
+export function expectedAmountToman(tokens: number, tokenValueToman = TOKEN_VALUE_TOMAN): number {
+  return tokens * tokenValueToman;
 }

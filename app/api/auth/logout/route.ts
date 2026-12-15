@@ -6,11 +6,11 @@ import { resolveAccessToken, revokeSession } from "@/lib/server/sessions";
 export const dynamic = "force-dynamic";
 
 export async function POST(req: Request) {
-  return route(() => {
+  return route(async () => {
     const db = getDb();
     const token = bearerToken(req);
-    const session = token ? resolveAccessToken(db, token) : null;
-    if (session) revokeSession(db, session.sessionId);
+    const session = token ? await resolveAccessToken(db, token) : null;
+    if (session) await revokeSession(db, session.sessionId);
     return Response.json({ ok: true });
   });
 }

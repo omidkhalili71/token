@@ -2,9 +2,10 @@ import { and, desc, eq, gte, lte, sql } from "drizzle-orm";
 import type { Db } from "../db";
 import { employees, transactions } from "../db/schema";
 import { TRANSACTIONS_PAGE_SIZE } from "../config";
-import { expectedAmountToman, type TransactionCreateInput } from "../validation";
+import { type TransactionCreateInput } from "../validation";
 import { AppError } from "./errors";
 import { balanceSql } from "./balance";
+import { amountTomanFor } from "./settings";
 import type { TransactionDto } from "../dto";
 
 const transactionColumns = {
@@ -26,10 +27,10 @@ export type TransactionFilters = {
   pageSize?: number;
 };
 
-export function listTransactions(
+export async function listTransactions(
   db: Db,
   filters: TransactionFilters = {},
-): { items: TransactionDto[]; page: number; pageSize: number; total: number } {
+): Promise<{ items: TransactionDto[]; page: number; pageSize: number; total: number }> {
   const page = Math.max(1, filters.page ?? 1);
   const pageSize = filters.pageSize ?? TRANSACTIONS_PAGE_SIZE;
 
@@ -40,26 +41,25 @@ export function listTransactions(
 
   const where = conditions.length ? and(...conditions) : undefined;
 
-  const total = Number(
+  const [totalRow, rows] = await Promise.all([
+    db.select({ n: sql<number>`count(*)` }).from(transactions).where(where).get(),
     db
-      .select({ n: sql<number>`count(*)` })
+      .select(transactionColumns)
       .from(transactions)
+      .innerJoin(employees, eq(employees.id, transactions.employeeId))
       .where(where)
-      .get()?.n ?? 0,
-  );
+      .orderBy(desc(transactions.createdAt), desc(transactions.id))
+      .limit(pageSize)
+      .offset((page - 1) * pageSize)
+      .all(),
+  ]);
 
-  const items = db
-    .select(transactionColumns)
-    .from(transactions)
-    .innerJoin(employees, eq(employees.id, transactions.employeeId))
-    .where(where)
-    .orderBy(desc(transactions.createdAt), desc(transactions.id))
-    .limit(pageSize)
-    .offset((page - 1) * pageSize)
-    .all()
-    .map((row) => ({ ...row, createdAt: row.createdAt.toISOString() }));
-
-  return { items, page, pageSize, total };
+  return {
+    items: rows.map((row) => ({ ...row, createdAt: row.createdAt.toISOString() })),
+    page,
+    pageSize,
+    total: Number(totalRow?.n ?? 0),
+  };
 }
 
 function endOfDay(date: Date): Date {
@@ -79,18 +79,24 @@ export type CreateTransactionResult = {
   balanceAfter: number;
 };
 
-export function createTransaction(db: Db, input: TransactionCreateInput, now = new Date()): CreateTransactionResult {
-  return db.transaction((tx) => {
-    const readBalance = (employeeId: number) =>
+export async function createTransaction(
+  db: Db,
+  input: TransactionCreateInput,
+  now = new Date(),
+): Promise<CreateTransactionResult> {
+  return db.transaction(async (tx) => {
+    const readBalance = async (employeeId: number) =>
       Number(
-        tx
-          .select({ balance: balanceSql })
-          .from(transactions)
-          .where(eq(transactions.employeeId, employeeId))
-          .get()?.balance ?? 0,
+        (
+          await tx
+            .select({ balance: balanceSql })
+            .from(transactions)
+            .where(eq(transactions.employeeId, employeeId))
+            .get()
+        )?.balance ?? 0,
       );
 
-    const employee = tx
+    const employee = await tx
       .select({ id: employees.id, status: employees.status, deletedAt: employees.deletedAt })
       .from(employees)
       .where(eq(employees.id, input.employeeId))
@@ -104,7 +110,7 @@ export function createTransaction(db: Db, input: TransactionCreateInput, now = n
       if (employee.status !== "active") {
         throw new AppError("employee_inactive", "روی همکار غیرفعال نمی‌شود توکن خرج کرد.", 409);
       }
-      const balance = readBalance(input.employeeId);
+      const balance = await readBalance(input.employeeId);
       if (input.tokens > balance) {
         throw new AppError(
           "insufficient_balance",
@@ -116,10 +122,10 @@ export function createTransaction(db: Db, input: TransactionCreateInput, now = n
 
     const amountToman =
       input.type === "grant" || input.amountToman === undefined
-        ? expectedAmountToman(input.tokens)
+        ? await amountTomanFor(tx, input.tokens)
         : input.amountToman;
 
-    const inserted = tx
+    const inserted = await tx
       .insert(transactions)
       .values({
         employeeId: employee.id,
@@ -140,7 +146,7 @@ export function createTransaction(db: Db, input: TransactionCreateInput, now = n
       amountToman,
       description: input.description,
       createdAt: now.toISOString(),
-      balanceAfter: readBalance(employee.id),
+      balanceAfter: await readBalance(employee.id),
     };
   });
 }

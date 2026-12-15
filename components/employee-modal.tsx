@@ -7,8 +7,7 @@ import { Avatar } from "@/components/avatar";
 import { Field, inputClass } from "@/components/field";
 import { Modal } from "@/components/modal";
 import { useToast } from "@/components/toast";
-import { useEmployeeMutation, type EmployeePayload } from "@/lib/client/queries";
-import { TOKEN_VALUE_TOMAN } from "@/lib/config";
+import { useEmployeeMutation, useSettings, type EmployeePayload } from "@/lib/client/queries";
 import { formatNumber, formatToman, toLatinDigits } from "@/lib/format";
 import { ASSIGNABLE_ROLES, ROLE_LABELS } from "@/lib/permissions";
 import { employeeCreateSchema } from "@/lib/validation";
@@ -31,6 +30,7 @@ export function EmployeeModal({
   const isCreate = employee === undefined;
   const toast = useToast();
   const mutation = useEmployeeMutation(isCreate ? "create" : "update", employee?.id);
+  const tokenValue = useSettings().data?.tokenValueToman ?? null;
 
   const {
     register,
@@ -167,7 +167,7 @@ export function EmployeeModal({
               label="موجودی اولیه (اختیاری)"
               htmlFor="initialTokens"
               error={errors.initialTokens?.message}
-              hint={`هر توکن ${formatToman(TOKEN_VALUE_TOMAN)}؛ اگر وارد کنید یک تراکنش افزایش با توضیح «موجودی اولیه» ثبت می‌شود.`}
+              hint={`هر توکن ${tokenValue === null ? "…" : formatToman(tokenValue)}؛ اگر وارد کنید یک تراکنش افزایش با توضیح «موجودی اولیه» ثبت می‌شود.`}
             >
               <input
                 id="initialTokens"

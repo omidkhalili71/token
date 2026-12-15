@@ -1,3 +1,4 @@
+// فقط مقدار اولیه‌ی `settings.token_value_toman`؛ نرخ واقعی از DB خوانده می‌شود.
 export const TOKEN_VALUE_TOMAN = 100000;
 
 export const TRANSACTIONS_PAGE_SIZE = 20;

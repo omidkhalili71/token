@@ -1,5 +1,11 @@
 import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
+export const settings = sqliteTable("settings", {
+  id: integer("id").primaryKey(),
+  tokenValueToman: integer("token_value_toman").notNull(),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+});
+
 export const employees = sqliteTable("employees", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   personnelCode: text("personnel_code").notNull().unique(),
@@ -61,6 +67,7 @@ export const sessions = sqliteTable(
 );
 
 export type EmployeeRow = typeof employees.$inferSelect;
+export type SettingsRow = typeof settings.$inferSelect;
 export type TransactionRow = typeof transactions.$inferSelect;
 export type UserRow = typeof users.$inferSelect;
 export type SessionRow = typeof sessions.$inferSelect;

@@ -1,9 +1,104 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { addDays, differenceInCalendarDays, startOfMonth } from "date-fns-jalali";
-import type { Db } from "@/lib/db";
+import { closeDb, createDb, createTursoClient, getDb, type Db } from "@/lib/db";
+import { bootstrapDatabase } from "@/lib/db/bootstrap";
 import { employees, transactions } from "@/lib/db/schema";
 import { ensureUserAccount } from "@/lib/db/seed";
 import { expectedAmountToman } from "@/lib/validation";
 import type { UserRole } from "@/lib/dto";
+
+export type TestDb = { db: Db; dispose: () => void };
+
+const TEMP_ROOT = path.join(os.tmpdir(), "token-dashboard-tests");
+const STALE_AFTER_MS = 10 * 60 * 1000;
+const pendingDirs = new Set<string>();
+let dbCounter = 0;
+let swept = false;
+
+/** libsql هندل connectionِ transaction را آزاد نمی‌کند، پس فایل روی ویندوز قفل می‌ماند و پاک‌سازی فقط بهترین‌تلاش است. */
+function removeDir(dir: string): void {
+  pendingDirs.delete(dir);
+  try {
+    fs.rmSync(dir, { recursive: true, force: true });
+  } catch {
+    /* اجراهای بعدی پوشه‌ی رهاشده را جاروب می‌کنند */
+  }
+}
+
+process.on("exit", () => {
+  for (const dir of pendingDirs) removeDir(dir);
+});
+
+function isPidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** پوشه‌های `db-<pid>-…` مربوط به پروسه‌های مرده‌ی قبلی تا پیش از ساخت DB تازه پاک می‌شوند. */
+function sweepStaleRuns(): void {
+  if (swept) return;
+  swept = true;
+  let entries: string[];
+  try {
+    entries = fs.readdirSync(TEMP_ROOT);
+  } catch {
+    return;
+  }
+  const now = Date.now();
+  for (const entry of entries) {
+    const pid = Number(/^db-(\d+)-/.exec(entry)?.[1]);
+    if (!pid || pid === process.pid) continue;
+    const dir = path.join(TEMP_ROOT, entry);
+    if (now - fs.statSync(dir).mtimeMs < STALE_AFTER_MS || isPidAlive(pid)) continue;
+    removeDir(dir);
+  }
+}
+
+/**
+ * `:memory:` در libsqlِ محلی قابل استفاده نیست: `client.transaction()` کانکشن فعلی را تصرف می‌کند و
+ * کانکشن بعدی را تازه می‌سازد، یعنی دیتابیس حافظه‌ای هر connection جداست و داده‌ی commit‌شده گم می‌شود.
+ * پس هر DB تست یک فایل موقت مستقل است؛ `asAppDb` همان فایل را به `getDb()` روت‌ها وصل می‌کند.
+ */
+export async function createTestDb({ asAppDb = false }: { asAppDb?: boolean } = {}): Promise<TestDb> {
+  fs.mkdirSync(TEMP_ROOT, { recursive: true });
+  sweepStaleRuns();
+  const dir = fs.mkdtempSync(path.join(TEMP_ROOT, `db-${process.pid}-${dbCounter++}-`));
+  pendingDirs.add(dir);
+  const url = `file:${path.join(dir, "app.db").replaceAll("\\", "/")}`;
+
+  if (!asAppDb) {
+    const client = createTursoClient(url);
+    const db = await bootstrapDatabase(createDb(client));
+    return {
+      db,
+      dispose: () => {
+        client.close();
+        removeDir(dir);
+      },
+    };
+  }
+
+  const previousUrl = process.env.TURSO_DATABASE_URL;
+  closeDb();
+  process.env.TURSO_DATABASE_URL = url;
+  const db = await bootstrapDatabase(getDb());
+  return {
+    db,
+    dispose: () => {
+      closeDb();
+      if (previousUrl === undefined) delete process.env.TURSO_DATABASE_URL;
+      else process.env.TURSO_DATABASE_URL = previousUrl;
+      removeDir(dir);
+    },
+  };
+}
+
 
 type SeedEntry = { type: "grant" | "spend"; tokens: number; description: string };
 type SeedEmployee = {
@@ -80,13 +175,14 @@ function spreadDatesWithinPersianMonth(count: number, now: Date): Date[] {
   });
 }
 
-export function seedSampleData(db: Db, now = new Date()): void {
+export async function seedSampleData(db: Db, now = new Date()): Promise<void> {
   const dates = spreadDatesWithinPersianMonth(SEED_EMPLOYEES.reduce((n, e) => n + e.entries.length, 0), now);
   let cursor = 0;
 
-  db.transaction((tx) => {
-    const ids = SEED_EMPLOYEES.map((employee) => {
-      const inserted = tx
+  await db.transaction(async (tx) => {
+    const ids: number[] = [];
+    for (const employee of SEED_EMPLOYEES) {
+      const inserted = await tx
         .insert(employees)
         .values({
           fullName: employee.fullName,
@@ -97,12 +193,12 @@ export function seedSampleData(db: Db, now = new Date()): void {
         })
         .returning({ id: employees.id })
         .all();
-      return inserted[0].id;
-    });
+      ids.push(inserted[0].id);
+    }
 
-    SEED_EMPLOYEES.forEach((employee, employeeIndex) => {
+    for (const [employeeIndex, employee] of SEED_EMPLOYEES.entries()) {
       if (employee.account) {
-        ensureUserAccount(
+        await ensureUserAccount(
           tx,
           {
             fullName: employee.fullName,
@@ -115,7 +211,8 @@ export function seedSampleData(db: Db, now = new Date()): void {
       }
 
       for (const entry of employee.entries) {
-        tx.insert(transactions)
+        await tx
+          .insert(transactions)
           .values({
             employeeId: ids[employeeIndex],
             type: entry.type,
@@ -126,6 +223,6 @@ export function seedSampleData(db: Db, now = new Date()): void {
           })
           .run();
       }
-    });
+    }
   });
 }

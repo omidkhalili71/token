@@ -6,7 +6,9 @@ export type Capability =
   | "employee:update"
   | "employee:delete"
   | "transaction:read"
-  | "transaction:write";
+  | "transaction:write"
+  | "settings:write"
+  | "data:reset";
 
 export const ROLE_LABELS: Record<UserRole, string> = {
   admin: "مدیر سیستم",
@@ -24,6 +26,8 @@ const MATRIX: Record<UserRole, readonly Capability[]> = {
     "employee:delete",
     "transaction:read",
     "transaction:write",
+    "settings:write",
+    "data:reset",
   ],
   operator: ["employee:read", "transaction:read", "transaction:write"],
   viewer: ["employee:read", "transaction:read"],

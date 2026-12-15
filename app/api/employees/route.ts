@@ -7,20 +7,20 @@ import { parseQuery, readJson } from "@/lib/server/http";
 
 export const dynamic = "force-dynamic";
 
-export function GET(req: Request) {
-  return route(() => {
+export async function GET(req: Request) {
+  return route(async () => {
     const db = getDb();
-    requireCapability(req, db, "employee:read");
+    await requireCapability(req, db, "employee:read");
     const { q } = parseQuery(req, employeesQuerySchema);
-    return Response.json({ items: listEmployees(db, q ?? "") });
+    return Response.json({ items: await listEmployees(db, q ?? "") });
   });
 }
 
 export async function POST(req: Request) {
   return route(async () => {
     const db = getDb();
-    requireCapability(req, db, "employee:create");
+    await requireCapability(req, db, "employee:create");
     const input = employeeCreateSchema.parse(await readJson(req));
-    return Response.json(createEmployee(db, input), { status: 201 });
+    return Response.json(await createEmployee(db, input), { status: 201 });
   });
 }

@@ -1,8 +1,16 @@
-import { openDatabase } from "../lib/db";
+import { closeDb } from "../lib/db";
 import { applyMigrations } from "../lib/db/bootstrap";
+import { loadEnvFiles } from "./load-env";
 
-const file = process.argv[2] ?? undefined;
-const sqlite = openDatabase(file);
-applyMigrations(sqlite);
-console.log("✓ migration اعمال شد");
-sqlite.close();
+loadEnvFiles();
+
+async function main(): Promise<void> {
+  await applyMigrations();
+  closeDb();
+  console.log("✓ migration اعمال شد");
+}
+
+main().catch((error) => {
+  console.error("✗ migration ناموفق بود:", error instanceof Error ? error.message : error);
+  process.exit(1);
+});

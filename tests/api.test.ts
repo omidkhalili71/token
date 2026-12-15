@@ -1,12 +1,9 @@
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEFAULT_PASSWORD, TOKEN_VALUE_TOMAN } from "@/lib/config";
 import type { EmployeeDto, StatsDto } from "@/lib/dto";
-import { seedSampleData } from "./fixtures";
+import { createTestDb, seedSampleData, type TestDb } from "./fixtures";
 
-let dir: string;
+let testDb: TestDb;
 let accessToken = "";
 let statsRoute: typeof import("@/app/api/stats/route");
 let employeesRoute: typeof import("@/app/api/employees/route");
@@ -36,13 +33,8 @@ function post(pathname: string, body: unknown) {
 }
 
 beforeAll(async () => {
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), "token-api-"));
-  process.env.DATABASE_FILE = path.join(dir, "app.db");
-
-  const { bootstrapDatabase } = await import("@/lib/db/bootstrap");
-  const { db, sqlite } = bootstrapDatabase(process.env.DATABASE_FILE);
-  seedSampleData(db);
-  sqlite.close();
+  testDb = await createTestDb({ asAppDb: true });
+  await seedSampleData(testDb.db);
 
   statsRoute = await import("@/app/api/stats/route");
   employeesRoute = await import("@/app/api/employees/route");
@@ -59,11 +51,7 @@ beforeAll(async () => {
   accessToken = (await jsonOf<{ accessToken: string }>(login)).accessToken;
 });
 
-afterAll(async () => {
-  const { closeDb } = await import("@/lib/db");
-  closeDb();
-  fs.rmSync(dir, { recursive: true, force: true });
-});
+afterAll(() => testDb.dispose());
 
 describe("GET /api/stats", () => {
   it("چهار عدد کارت را با فرمول spec می‌دهد", async () => {

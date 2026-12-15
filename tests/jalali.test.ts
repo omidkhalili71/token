@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { format } from "date-fns-jalali";
 import {
   PERSIAN_WEEKDAYS,
@@ -9,8 +9,8 @@ import {
   monthGrid,
   shiftMonth,
 } from "@/lib/client/jalali";
-import { bootstrapDatabase } from "@/lib/db/bootstrap";
-import { seedSampleData } from "./fixtures";
+import { createTestDb, seedSampleData } from "./fixtures";
+import type { Db } from "@/lib/db";
 import { listTransactions } from "@/lib/server/transactions";
 
 describe("تقویم شمسی", () => {
@@ -53,30 +53,39 @@ describe("تقویم شمسی", () => {
 });
 
 describe("فیلتر پیش‌فرض تاریخچه روی داده‌ی seed", () => {
+  let db: Db;
+  let disposeDb: () => void;
+
+  beforeAll(async () => {
+    const created = await createTestDb();
+    db = created.db;
+    disposeDb = created.dispose;
+    await seedSampleData(db);
+  });
+
+  afterAll(() => disposeDb());
+
   const monthRange = () => {
     const { from, to } = currentPersianMonth();
     return { from: new Date(dayToIso(from)), to: new Date(dayToIso(to)), pageSize: 500 };
   };
 
-  it("همه‌ی تراکنش‌های seed داخل ماه جاری شمسی هستند", () => {
-    const { db } = bootstrapDatabase(":memory:");
-    seedSampleData(db);
-    const all = listTransactions(db, { pageSize: 500 });
-    const inMonth = listTransactions(db, monthRange());
+  it("همه‌ی تراکنش‌های seed داخل ماه جاری شمسی هستند", async () => {
+    const all = await listTransactions(db, { pageSize: 500 });
+    const inMonth = await listTransactions(db, monthRange());
 
     expect(all.total).toBeGreaterThan(0);
     expect(inMonth.total).toBe(all.total);
   });
 
-  it("فیلتر نوع، فقط همان نوع را برمی‌گرداند و با بازه‌ی ماه جمع می‌شود", () => {
-    const { db } = bootstrapDatabase(":memory:");
-    seedSampleData(db);
+  it("فیلتر نوع، فقط همان نوع را برمی‌گرداند و با بازه‌ی ماه جمع می‌شود", async () => {
     const range = monthRange();
-    const spends = listTransactions(db, { ...range, type: "spend" });
-    const grants = listTransactions(db, { ...range, type: "grant" });
+    const spends = await listTransactions(db, { ...range, type: "spend" });
+    const grants = await listTransactions(db, { ...range, type: "grant" });
+    const everything = await listTransactions(db, range);
 
     expect(spends.items.every((t) => t.type === "spend")).toBe(true);
     expect(grants.items.every((t) => t.type === "grant")).toBe(true);
-    expect(spends.total + grants.total).toBe(listTransactions(db, range).total);
+    expect(spends.total + grants.total).toBe(everything.total);
   });
 });

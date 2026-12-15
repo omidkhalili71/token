@@ -10,7 +10,7 @@ export async function PATCH(req: Request) {
   return route(async () => {
     const db = getDb();
     const input = changePasswordSchema.parse(await readJson(req));
-    changePassword(db, requireSession(req, db), input);
+    await changePassword(db, await requireSession(req, db), input);
     return Response.json({ ok: true });
   });
 }

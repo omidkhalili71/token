@@ -24,12 +24,13 @@ function tokenHash(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 
-export function issueSession(db: Db, userId: number, now = new Date()): IssuedTokens {
+export async function issueSession(db: Db, userId: number, now = new Date()): Promise<IssuedTokens> {
   const accessToken = randomToken();
   const refreshToken = randomToken();
   const accessExpiresAt = new Date(now.getTime() + ACCESS_TOKEN_TTL_MS);
 
-  db.insert(sessions)
+  await db
+    .insert(sessions)
     .values({
       userId,
       accessTokenHash: tokenHash(accessToken),
@@ -43,15 +44,32 @@ export function issueSession(db: Db, userId: number, now = new Date()): IssuedTo
   return { accessToken, refreshToken, accessExpiresAt: accessExpiresAt.toISOString() };
 }
 
-export function resolveAccessToken(db: Db, token: string, now = new Date()): AuthenticatedSession | null {
-  const row = db
-    .select({
-      sessionId: sessions.id,
-      userId: users.id,
-      fullName: users.fullName,
-      mobile: users.mobile,
-      role: users.role,
-    })
+type SessionRow = {
+  sessionId: number;
+  userId: number;
+  fullName: string;
+  mobile: string;
+  role: UserDto["role"];
+};
+
+const sessionColumns = {
+  sessionId: sessions.id,
+  userId: users.id,
+  fullName: users.fullName,
+  mobile: users.mobile,
+  role: users.role,
+} as const;
+
+function toAuthenticatedSession(row: SessionRow): AuthenticatedSession {
+  return {
+    sessionId: row.sessionId,
+    user: { id: row.userId, fullName: row.fullName, mobile: row.mobile, role: row.role },
+  };
+}
+
+export async function resolveAccessToken(db: Db, token: string, now = new Date()): Promise<AuthenticatedSession | null> {
+  const row = await db
+    .select(sessionColumns)
     .from(sessions)
     .innerJoin(users, eq(users.id, sessions.userId))
     .where(
@@ -63,20 +81,12 @@ export function resolveAccessToken(db: Db, token: string, now = new Date()): Aut
     )
     .get();
 
-  return row
-    ? { sessionId: row.sessionId, user: { id: row.userId, fullName: row.fullName, mobile: row.mobile, role: row.role } }
-    : null;
+  return row ? toAuthenticatedSession(row) : null;
 }
 
-export function resolveRefreshToken(db: Db, token: string, now = new Date()): AuthenticatedSession | null {
-  const row = db
-    .select({
-      sessionId: sessions.id,
-      userId: users.id,
-      fullName: users.fullName,
-      mobile: users.mobile,
-      role: users.role,
-    })
+export async function resolveRefreshToken(db: Db, token: string, now = new Date()): Promise<AuthenticatedSession | null> {
+  const row = await db
+    .select(sessionColumns)
     .from(sessions)
     .innerJoin(users, eq(users.id, sessions.userId))
     .where(
@@ -88,17 +98,24 @@ export function resolveRefreshToken(db: Db, token: string, now = new Date()): Au
     )
     .get();
 
-  return row
-    ? { sessionId: row.sessionId, user: { id: row.userId, fullName: row.fullName, mobile: row.mobile, role: row.role } }
-    : null;
+  return row ? toAuthenticatedSession(row) : null;
 }
 
-export function revokeSession(db: Db, sessionId: number, now = new Date()): void {
-  db.update(sessions).set({ revokedAt: now }).where(eq(sessions.id, sessionId)).run();
+export async function revokeSession(db: Db, sessionId: number, now = new Date()): Promise<void> {
+  await db.update(sessions).set({ revokedAt: now }).where(eq(sessions.id, sessionId)).run();
 }
 
-export function revokeOtherSessions(db: Db, userId: number, keepSessionId: number, now = new Date()): void {
-  db.update(sessions)
+export async function revokeAllSessions(db: Db, userId: number, now = new Date()): Promise<void> {
+  await db
+    .update(sessions)
+    .set({ revokedAt: now })
+    .where(and(eq(sessions.userId, userId), isNull(sessions.revokedAt)))
+    .run();
+}
+
+export async function revokeOtherSessions(db: Db, userId: number, keepSessionId: number, now = new Date()): Promise<void> {
+  await db
+    .update(sessions)
     .set({ revokedAt: now })
     .where(and(eq(sessions.userId, userId), isNull(sessions.revokedAt), ne(sessions.id, keepSessionId)))
     .run();

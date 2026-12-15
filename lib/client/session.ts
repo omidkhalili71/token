@@ -1,5 +1,5 @@
 import type { SessionDto, UserDto } from "@/lib/dto";
-import type { ChangePasswordInput, LoginInput } from "@/lib/validation";
+import type { ChangePasswordInput, ForgotPasswordInput, LoginInput } from "@/lib/validation";
 import { api } from "./api";
 import { clearSession, saveSession, setUser } from "./tokens";
 
@@ -22,6 +22,11 @@ export async function fetchCurrentUser(): Promise<UserDto> {
   const user = await api.get<UserDto>("/api/auth/me");
   setUser(user);
   return user;
+}
+
+export async function resetForgottenPassword(input: ForgotPasswordInput): Promise<string> {
+  const res = await api.post<{ password: string }>("/api/auth/forgot-password", input);
+  return res.password;
 }
 
 export async function changeCurrentPassword(input: ChangePasswordInput): Promise<void> {

@@ -3,7 +3,7 @@
 import { useCallback } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
-import type { EmployeeDto, StatsDto, TransactionDto, TransactionType, UserRole } from "@/lib/dto";
+import type { EmployeeDto, SettingsDto, StatsDto, TransactionDto, TransactionType, UserRole } from "@/lib/dto";
 
 export type TransactionFilters = {
   type?: TransactionType | "";
@@ -14,6 +14,7 @@ export type TransactionFilters = {
 
 export const queryKeys = {
   stats: ["stats"] as const,
+  settings: ["settings"] as const,
   employees: (q: string) => ["employees", q] as const,
   transactions: (filters: TransactionFilters) => ["transactions", filters] as const,
 };
@@ -92,6 +93,29 @@ export function useEmployeeDelete() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (id: number) => api.delete<{ ok: true }>(`/api/employees/${id}`),
+    onSuccess: () => client.invalidateQueries(),
+  });
+}
+
+export function useSettings() {
+  return useQuery({
+    queryKey: queryKeys.settings,
+    queryFn: () => api.get<SettingsDto>("/api/settings"),
+  });
+}
+
+export function useSettingsMutation() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: { tokenValueToman: number }) => api.patch<SettingsDto>("/api/settings", payload),
+    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.settings }),
+  });
+}
+
+export function useClearTransactions() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.post<{ ok: true; deleted: number }>("/api/admin/reset"),
     onSuccess: () => client.invalidateQueries(),
   });
 }

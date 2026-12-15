@@ -16,6 +16,7 @@ export type ErrorCode =
   | "unauthorized"
   | "forbidden"
   | "invalid_credentials"
+  | "account_not_found"
   | "employee_not_found"
   | "duplicate_personnel_code"
   | "duplicate_mobile"
@@ -26,6 +27,29 @@ export type ErrorCode =
 
 export function errorBody(code: ErrorCode, message: string) {
   return { error: { code, message } };
+}
+
+/**
+ * drizzle خطای libsql را داخل `cause` می‌گذارد و آنجا `code` فقط `SQLITE_CONSTRAINT` است؛
+ * نام ستونِ نقض‌شده فقط در متن `cause` می‌آید، پس زنجیره‌ی خطا تا دو سطح بالا خوانده می‌شود.
+ */
+function errorChain(error: unknown): string {
+  const parts: string[] = [];
+  let current = error as { code?: unknown; message?: unknown; cause?: unknown } | undefined;
+  for (let depth = 0; current && depth < 3; depth++) {
+    parts.push(String(current.code ?? ""), String(current.message ?? ""));
+    current = current.cause as typeof current;
+  }
+  return parts.join(" ");
+}
+
+export function isUniqueConstraint(error: unknown): boolean {
+  const chain = errorChain(error);
+  return chain.includes("SQLITE_CONSTRAINT_UNIQUE") || /UNIQUE constraint failed/i.test(chain);
+}
+
+export function uniqueViolationOn(error: unknown, column: string): boolean {
+  return isUniqueConstraint(error) && errorChain(error).includes(column);
 }
 
 export function toErrorResponse(error: unknown): Response {

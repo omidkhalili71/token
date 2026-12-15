@@ -20,7 +20,7 @@
 | فریم‌ورک              | Next.js 16 (App Router) + React + TypeScript                   |
 | استایل                | Tailwind CSS v4                                                |
 | بک‌اند                | Route Handlers خود Next.js (پوشه‌ی `app/api`)                  |
-| دیتابیس               | SQLite (فایل `data/app.db`) با `better-sqlite3`                |
+| دیتابیس               | Turso / libSQL با `@libsql/client` (آدرس و توکن از env)        |
 | ORM / migration       | Drizzle ORM                                                    |
 | اعتبارسنجی            | Zod (هم برای API هم فرم‌ها)                                    |
 | فرم‌ها                | React Hook Form + resolver زود                                 |
@@ -29,7 +29,7 @@
 | فونت                  | Vazirmatn (یا هر فونت فارسی محلی)                              |
 | تست                   | Vitest برای منطق بک‌اند (قوانین بخش ۶)                         |
 
-چرا یک پروژه‌ی واحد: همه‌چیز با یک دستور بالا بیاد، بدون سرور جدا و بدون نصب دیتابیس. SQLite کافیه چون پروژه تک‌کاربره و سبکه.
+چرا یک پروژه‌ی واحد: همه‌چیز با یک دستور بالا بیاد، بدون سرور جدا و بدون نصب دیتابیس. SQLite کافیه چون پروژه تک‌کاربره و سبکه. (بعداً همان SQLite روی Turso رفت تا داده از ماشین کاربر جدا و backup‌دار باشد؛ توضیح در `DECISIONS.md`.)
 
 اسکریپت‌های لازم در `package.json`: `dev`, `build`, `start`, `db:migrate`, `db:seed`, `test`. موقع `dev` اگه DB وجود نداشت، خودکار migrate و seed اجرا بشه.
 

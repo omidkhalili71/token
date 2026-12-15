@@ -9,6 +9,6 @@ export const dynamic = "force-dynamic";
 export async function POST(req: Request) {
   return route(async () => {
     const { refreshToken } = refreshSchema.parse(await readJson(req));
-    return Response.json(refreshSession(getDb(), refreshToken));
+    return Response.json(await refreshSession(getDb(), refreshToken));
   });
 }

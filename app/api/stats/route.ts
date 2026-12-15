@@ -6,9 +6,9 @@ import { getStats } from "@/lib/server/stats";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
-  return route(() => {
+  return route(async () => {
     const db = getDb();
-    requireCapability(req, db, "transaction:read");
-    return Response.json(getStats(db));
+    await requireCapability(req, db, "transaction:read");
+    return Response.json(await getStats(db));
   });
 }

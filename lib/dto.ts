@@ -31,6 +31,10 @@ export type StatsDto = {
   totalTokens: number;
 };
 
+export type SettingsDto = {
+  tokenValueToman: number;
+};
+
 export type ApiError = { error: { code: string; message: string } };
 
 export type UserDto = {

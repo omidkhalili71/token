@@ -1,13 +1,10 @@
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEFAULT_PASSWORD } from "@/lib/config";
 import { can, ROLE_LABELS } from "@/lib/permissions";
 import type { EmployeeDto, SessionDto, UserRole } from "@/lib/dto";
-import { seedSampleData } from "./fixtures";
+import { createTestDb, seedSampleData, type TestDb } from "./fixtures";
 
-let dir: string;
+let testDb: TestDb;
 
 const url = (search: string) => `http://localhost/api${search}`;
 
@@ -36,6 +33,11 @@ async function callRoutes(method: string, pathname: string, init: RequestInit = 
   if (pathname.startsWith("/transactions")) {
     const route = await import("@/app/api/transactions/route");
     return method === "GET" ? route.GET(req) : route.POST(req);
+  }
+
+  if (pathname.startsWith("/settings")) {
+    const route = await import("@/app/api/settings/route");
+    return method === "GET" ? route.GET(req) : route.PATCH(req);
   }
 
   if (pathname.startsWith("/stats")) {
@@ -76,20 +78,11 @@ async function tokenFor(role: UserRole): Promise<string> {
 }
 
 beforeAll(async () => {
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), "token-rbac-"));
-  process.env.DATABASE_FILE = path.join(dir, "app.db");
-
-  const { bootstrapDatabase } = await import("@/lib/db/bootstrap");
-  const { db, sqlite } = bootstrapDatabase(process.env.DATABASE_FILE);
-  seedSampleData(db);
-  sqlite.close();
+  testDb = await createTestDb({ asAppDb: true });
+  await seedSampleData(testDb.db);
 });
 
-afterAll(async () => {
-  const { closeDb } = await import("@/lib/db");
-  closeDb();
-  fs.rmSync(dir, { recursive: true, force: true });
-});
+afterAll(() => testDb.dispose());
 
 describe("ماتریس دسترسی‌ها", () => {
   it("مدیر همه‌ی capabilityها را دارد", () => {
@@ -100,6 +93,8 @@ describe("ماتریس دسترسی‌ها", () => {
       "employee:delete",
       "transaction:read",
       "transaction:write",
+      "settings:write",
+      "data:reset",
     ] as const) {
       expect(can("admin", capability)).toBe(true);
     }
@@ -112,6 +107,8 @@ describe("ماتریس دسترسی‌ها", () => {
     expect(can("operator", "employee:create")).toBe(false);
     expect(can("operator", "employee:update")).toBe(false);
     expect(can("operator", "employee:delete")).toBe(false);
+    expect(can("operator", "settings:write")).toBe(false);
+    expect(can("operator", "data:reset")).toBe(false);
   });
 
   it("بیننده فقط خواندنی است", () => {
@@ -119,6 +116,8 @@ describe("ماتریس دسترسی‌ها", () => {
     expect(can("viewer", "transaction:read")).toBe(true);
     expect(can("viewer", "transaction:write")).toBe(false);
     expect(can("viewer", "employee:create")).toBe(false);
+    expect(can("viewer", "settings:write")).toBe(false);
+    expect(can("viewer", "data:reset")).toBe(false);
   });
 
   it("نقش بدون مقدار هیچ دسترسی‌ای ندارد", () => {
@@ -160,6 +159,8 @@ describe("اجرای دسترسی در بک‌اند", () => {
     expect((await asOperator("GET", "/employees")).status).toBe(200);
     expect((await asOperator("GET", "/stats")).status).toBe(200);
     expect((await asOperator("GET", "/transactions")).status).toBe(200);
+    expect((await asOperator("GET", "/settings")).status).toBe(200);
+    expect((await asOperator("PATCH", "/settings", { tokenValueToman: 1000 })).status).toBe(403);
 
     const grant = await asOperator("POST", "/transactions", { employeeId: 3, type: "grant", tokens: 5, description: "پاداش اپراتور" });
     expect(grant.status).toBe(201);
@@ -176,6 +177,7 @@ describe("اجرای دسترسی در بک‌اند", () => {
     expect((await asViewer("POST", "/employees", { fullName: "تست بیننده", personnelCode: "7002", status: "active" })).status).toBe(403);
     expect((await asViewer("PATCH", "/employees/3", { fullName: "تغییر", personnelCode: "1003", status: "active" })).status).toBe(403);
     expect((await asViewer("DELETE", "/employees/3")).status).toBe(403);
+    expect((await asViewer("PATCH", "/settings", { tokenValueToman: 1000 })).status).toBe(403);
   });
 
   it("پیام 403 فارسی و کد forbidden است", async () => {

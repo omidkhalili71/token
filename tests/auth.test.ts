@@ -1,21 +1,19 @@
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { sql } from "drizzle-orm";
 import { DEFAULT_PASSWORD } from "@/lib/config";
 import type { Db } from "@/lib/db";
 import { users } from "@/lib/db/schema";
 import { ensureDefaultAdmin } from "@/lib/db/seed";
-import { seedSampleData } from "./fixtures";
+import { createTestDb, seedSampleData, type TestDb } from "./fixtures";
 import type { SessionDto, UserDto } from "@/lib/dto";
 
-let dir: string;
+let testDb: TestDb;
 let loginRoute: typeof import("@/app/api/auth/login/route");
 let refreshRoute: typeof import("@/app/api/auth/refresh/route");
 let logoutRoute: typeof import("@/app/api/auth/logout/route");
 let meRoute: typeof import("@/app/api/auth/me/route");
 let passwordRoute: typeof import("@/app/api/auth/password/route");
+let forgotPasswordRoute: typeof import("@/app/api/auth/forgot-password/route");
 let statsRoute: typeof import("@/app/api/stats/route");
 let employeesRoute: typeof import("@/app/api/employees/route");
 
@@ -67,28 +65,20 @@ async function createSpareAccount(mobile = "09123334455", fullName = "رضا ک�
 }
 
 beforeAll(async () => {
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), "token-auth-"));
-  process.env.DATABASE_FILE = path.join(dir, "app.db");
-
-  const { bootstrapDatabase } = await import("@/lib/db/bootstrap");
-  const { db, sqlite } = bootstrapDatabase(process.env.DATABASE_FILE);
-  seedSampleData(db);
-  sqlite.close();
+  testDb = await createTestDb({ asAppDb: true });
+  await seedSampleData(testDb.db);
 
   loginRoute = await import("@/app/api/auth/login/route");
   refreshRoute = await import("@/app/api/auth/refresh/route");
   logoutRoute = await import("@/app/api/auth/logout/route");
   meRoute = await import("@/app/api/auth/me/route");
   passwordRoute = await import("@/app/api/auth/password/route");
+  forgotPasswordRoute = await import("@/app/api/auth/forgot-password/route");
   statsRoute = await import("@/app/api/stats/route");
   employeesRoute = await import("@/app/api/employees/route");
 });
 
-afterAll(async () => {
-  const { closeDb } = await import("@/lib/db");
-  closeDb();
-  fs.rmSync(dir, { recursive: true, force: true });
-});
+afterAll(() => testDb.dispose());
 
 describe("POST /api/auth/login", () => {
   it("با نام کاربری مدیر و رمز پیش‌فرض نشست می‌دهد", async () => {
@@ -216,6 +206,53 @@ describe("PATCH /api/auth/password", () => {
   });
 });
 
+describe("POST /api/auth/forgot-password", () => {
+  it("رمز را به پیش‌فرض بازمی‌گرداند و نشست‌های جاری را باطل می‌کند", async () => {
+    const account = await createSpareAccount("09124445566", "امیر صدر", "1011");
+    const session = await jsonOf<SessionDto>(
+      await loginRoute.POST(post("/auth/login", { identifier: account, password: DEFAULT_PASSWORD })),
+    );
+    const changed = "changed-secret-88";
+    expect(
+      (
+        await passwordRoute.PATCH(
+          changePasswordRequest(session.accessToken, {
+            currentPassword: DEFAULT_PASSWORD,
+            newPassword: changed,
+            confirmPassword: changed,
+          }),
+        )
+      ).status,
+    ).toBe(200);
+
+    const res = await forgotPasswordRoute.POST(post("/auth/forgot-password", { identifier: account }));
+    expect(res.status).toBe(200);
+    expect((await jsonOf<{ password: string }>(res)).password).toBe(DEFAULT_PASSWORD);
+
+    expect((await employeesRoute.GET(withToken(session.accessToken)("/employees"))).status).toBe(401);
+    expect((await loginRoute.POST(post("/auth/login", { identifier: account, password: changed }))).status).toBe(401);
+    expect((await loginRoute.POST(post("/auth/login", { identifier: account, password: DEFAULT_PASSWORD }))).status).toBe(200);
+  });
+
+  it("شماره‌ی ناشناس 404 account_not_found می‌دهد", async () => {
+    const res = await forgotPasswordRoute.POST(post("/auth/forgot-password", { identifier: "09129998877" }));
+    expect(res.status).toBe(404);
+    expect((await jsonOf<{ error: { code: string } }>(res)).error.code).toBe("account_not_found");
+  });
+
+  it("بی‌شماره 422 می‌دهد و چیزی را بازنشانی نمی‌کند", async () => {
+    const res = await forgotPasswordRoute.POST(post("/auth/forgot-password", { identifier: "  " }));
+    expect(res.status).toBe(422);
+
+    expect((await loginRoute.POST(post("/auth/login", { identifier: "admin", password: DEFAULT_PASSWORD }))).status).toBe(200);
+  });
+
+  it("بدون توکن هم کار می‌کند (صفحه‌ی ورود عمومی است)", async () => {
+    const account = await createSpareAccount("09125556677", "نگار احمدی", "1012");
+    expect((await forgotPasswordRoute.POST(post("/auth/forgot-password", { identifier: account }))).status).toBe(200);
+  });
+});
+
 describe("حساب همکار تازه", () => {
   it("با موبایل ساخته می‌شود و با رمز پیش‌فرض وارد می‌شود", async () => {
     const mobile = await createSpareAccount("09121112233", "زهرا رضایی", "1009");
@@ -230,16 +267,15 @@ describe("حساب همکار تازه", () => {
 
 describe("حساب پیش‌فرض مدیر", () => {
   it("اجرای دوباره‌ی seed مدیر دومی نمی‌سازد", async () => {
-    const { bootstrapDatabase } = await import("@/lib/db/bootstrap");
-    const fresh = bootstrapDatabase(":memory:");
-    const before = countUsers(fresh.db);
-    ensureDefaultAdmin(fresh.db);
-    ensureDefaultAdmin(fresh.db);
-    expect(countUsers(fresh.db)).toBe(before);
-    fresh.sqlite.close();
+    const { db, dispose } = await createTestDb();
+    const before = await countUsers(db);
+    await ensureDefaultAdmin(db);
+    await ensureDefaultAdmin(db);
+    expect(await countUsers(db)).toBe(before);
+    dispose();
   });
 });
 
-function countUsers(db: Db): number {
-  return Number(db.select({ n: sql<number>`count(*)` }).from(users).get()?.n ?? 0);
+async function countUsers(db: Db): Promise<number> {
+  return Number((await db.select({ n: sql<number>`count(*)` }).from(users).get())?.n ?? 0);
 }
