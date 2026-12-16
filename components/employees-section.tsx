@@ -25,9 +25,6 @@ type RowPermissions = {
 
 const HEADERS = ["نام و نام خانوادگی", "کد پرسنلی", "تعداد توکن", "وضعیت", "عملیات"];
 
-const NO_CREATE_TITLE = "افزودن همکار فقط برای نقش «مدیر سیستم» فعال است.";
-const NO_WRITE_TITLE = "با نقش کنونی شما امکان ثبت یا خرج توکن وجود ندارد.";
-
 export function EmployeesSection({
   search,
   onSearchChange,
@@ -45,15 +42,17 @@ export function EmployeesSection({
   };
   const { data, isPending, isError, refetch } = useEmployees(search);
   const items = data?.items ?? [];
+  const hasRowActions = permissions.canWrite || permissions.canUpdate || permissions.canDelete;
+  const headers = hasRowActions ? HEADERS : HEADERS.slice(0, -1);
 
   return (
     <SectionCard className="p-4 sm:p-5">
       <div className="flex flex-wrap items-center gap-3">
         <h2 className="me-auto text-lg font-extrabold">لیست همکاران</h2>
 
-        <label className="relative order-last w-full sm:order-none sm:w-auto sm:flex-1 sm:max-w-md">
+        <label className="relative order-last w-full sm:order-0 sm:w-auto sm:flex-1 sm:max-w-md">
           <span className="sr-only">جستجوی همکار</span>
-          <SearchIcon className="pointer-events-none absolute start-3 top-1/2 h-5 w-5 -translate-y-1/2 text-muted" />
+          <SearchIcon className="pointer-events-none absolute inset-s-3 top-1/2 h-5 w-5 -translate-y-1/2 text-muted" />
           <input
             value={search}
             onChange={(event) => onSearchChange(event.target.value)}
@@ -62,23 +61,23 @@ export function EmployeesSection({
           />
         </label>
 
-        <button
-          type="button"
-          onClick={actions.onAdd}
-          disabled={!canCreate}
-          title={canCreate ? undefined : NO_CREATE_TITLE}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none disabled:hover:bg-primary"
-        >
-          <PlusIcon className="h-4 w-4" />
-          افزودن همکار
-        </button>
+        {canCreate ? (
+          <button
+            type="button"
+            onClick={actions.onAdd}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-primary-hover"
+          >
+            <PlusIcon className="h-4 w-4" />
+            افزودن همکار
+          </button>
+        ) : null}
       </div>
 
       <div className="thin-scroll mt-4 overflow-x-auto">
-        <table className="w-full min-w-[760px] border-collapse text-sm">
+        <table className="w-full min-w-190 border-collapse text-sm">
           <thead>
             <tr className="bg-canvas/70 text-xs text-muted">
-              {HEADERS.map((header) => (
+              {headers.map((header) => (
                 <th key={header} scope="col" className="px-3 py-3 text-start font-bold first:rounded-s-xl last:rounded-e-xl">
                   {header}
                 </th>
@@ -87,11 +86,11 @@ export function EmployeesSection({
           </thead>
 
           <tbody>
-            {isPending ? <LoadingRows /> : null}
+            {isPending ? <LoadingRows hasRowActions={hasRowActions} /> : null}
 
             {isError && !isPending ? (
               <tr>
-                <td colSpan={HEADERS.length}>
+                <td colSpan={headers.length}>
                   <StateMessage
                     tone="error"
                     title="لیست همکاران بارگیری نشد."
@@ -108,13 +107,15 @@ export function EmployeesSection({
 
             {!isPending && !isError && items.length === 0 ? (
               <tr>
-                <td colSpan={HEADERS.length}>
+                <td colSpan={headers.length}>
                   <StateMessage
                     title={search ? "همکاری با این جستجو پیدا نشد." : "هنوز همکاری ثبت نشده است."}
                     description={
                       search
                         ? "نام یا کد پرسنلی را بررسی کنید؛ هر دو نوع رقم فارسی و انگلیسی پذیرفته می‌شود."
-                        : "با دکمه‌ی «افزودن همکار» اولین همکار را ثبت کنید."
+                        : canCreate
+                          ? "با دکمه‌ی «افزودن همکار» اولین همکار را ثبت کنید."
+                          : "ثبت همکار در اختیار نقش «مدیر سیستم» است."
                     }
                   />
                 </td>
@@ -140,12 +141,8 @@ function EmployeeRow({
   actions: EmployeeActions;
   permissions: RowPermissions;
 }) {
-  const canSpend = permissions.canWrite && employee.status === "active" && employee.balance > 0;
-  const spendTitle = permissions.canWrite
-    ? canSpend
-      ? undefined
-      : "موجودی این همکار صفر است یا غیرفعال است."
-    : NO_WRITE_TITLE;
+  const canSpend = employee.status === "active" && employee.balance > 0;
+  const hasActions = permissions.canWrite || permissions.canUpdate || permissions.canDelete;
 
   return (
     <tr className="border-t border-line transition hover:bg-canvas/50">
@@ -172,35 +169,39 @@ function EmployeeRow({
           </Badge>
         )}
       </td>
-      <td className="px-3 py-3">
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => actions.onGrant(employee)}
-            disabled={!permissions.canWrite}
-            aria-label={`ثبت توکن برای ${employee.fullName}`}
-            title={permissions.canWrite ? undefined : NO_WRITE_TITLE}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-danger-soft px-3 py-2 text-xs font-bold text-danger transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:brightness-100"
-          >
-            <CoinPlusIcon className="h-4 w-4" />
-            ثبت توکن
-          </button>
+      {hasActions ? (
+        <td className="px-3 py-3">
+          <div className="flex items-center gap-2">
+            {permissions.canWrite ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => actions.onGrant(employee)}
+                  aria-label={`ثبت توکن برای ${employee.fullName}`}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-danger-soft px-3 py-2 text-xs font-bold text-danger transition hover:brightness-95"
+                >
+                  <CoinPlusIcon className="h-4 w-4" />
+                  ثبت توکن
+                </button>
 
-          <button
-            type="button"
-            onClick={() => actions.onSpend(employee)}
-            disabled={!canSpend}
-            aria-label={`خرج توکن برای ${employee.fullName}`}
-            title={spendTitle}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none disabled:hover:bg-primary"
-          >
-            <BoltIcon className="h-4 w-4" />
-            خرج توکن
-          </button>
+                <button
+                  type="button"
+                  onClick={() => actions.onSpend(employee)}
+                  disabled={!canSpend}
+                  aria-label={`خرج توکن برای ${employee.fullName}`}
+                  title={canSpend ? undefined : "موجودی این همکار صفر است یا غیرفعال است."}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none disabled:hover:bg-primary"
+                >
+                  <BoltIcon className="h-4 w-4" />
+                  خرج توکن
+                </button>
+              </>
+            ) : null}
 
-          <RowActionsMenu employee={employee} actions={actions} permissions={permissions} />
-        </div>
-      </td>
+            <RowActionsMenu employee={employee} actions={actions} permissions={permissions} />
+          </div>
+        </td>
+      ) : null}
     </tr>
   );
 }
@@ -231,7 +232,7 @@ function RowActionsMenu({
   );
 }
 
-function LoadingRows() {
+function LoadingRows({ hasRowActions }: { hasRowActions: boolean }) {
   return (
     <>
       {Array.from({ length: 5 }, (_, index) => (
@@ -251,9 +252,11 @@ function LoadingRows() {
           <td className="px-3 py-4">
             <span className="h-6 w-16 animate-pulse rounded-full bg-canvas" />
           </td>
-          <td className="px-3 py-4">
-            <span className="h-8 w-56 animate-pulse rounded-xl bg-canvas" />
-          </td>
+          {hasRowActions ? (
+            <td className="px-3 py-4">
+              <span className="h-8 w-56 animate-pulse rounded-xl bg-canvas" />
+            </td>
+          ) : null}
         </tr>
       ))}
     </>
