@@ -13,6 +13,9 @@ import { formatNumber, formatToman } from "@/lib/format";
 import { transactionCreateSchema, type TransactionCreateInput } from "@/lib/validation";
 import type { EmployeeDto, TransactionType } from "@/lib/dto";
 
+const MIN_TOKENS = -100000;
+const MAX_TOKENS = 100000;
+
 export function TransactionModal({
   employee,
   mode,
@@ -23,7 +26,7 @@ export function TransactionModal({
   onClose: () => void;
 }) {
   const isSpend = mode === "spend";
-  const maxTokens = isSpend ? employee.balance : 100000;
+  const maxTokens = isSpend ? employee.balance : MAX_TOKENS;
   const toast = useToast();
   const mutation = useTransactionMutation();
   const settings = useSettings();
@@ -70,13 +73,14 @@ export function TransactionModal({
 
   useEffect(() => {
     if (!isSpend || amountEdited || tokenValue === null || !Number.isFinite(tokens)) return;
-    setValue("amountToman", Math.max(1, Math.trunc(tokens)) * tokenValue);
+    setValue("amountToman", Math.trunc(tokens) * tokenValue);
   }, [isSpend, amountEdited, tokenValue, tokens, setValue]);
 
   function step(delta: number) {
     const current = Number(getValues("tokens"));
-    const next = Math.min(maxTokens, Math.max(1, (Number.isFinite(current) ? current : 0) + delta));
-    setValue("tokens", next, { shouldValidate: true, shouldDirty: true });
+    const clamp = (value: number) => Math.min(maxTokens, Math.max(MIN_TOKENS, value));
+    const next = clamp((Number.isFinite(current) ? current : 0) + delta);
+    setValue("tokens", next === 0 ? clamp(next + delta) : next, { shouldValidate: true, shouldDirty: true });
   }
 
   const amountField = register("amountToman", { valueAsNumber: true });
@@ -85,13 +89,14 @@ export function TransactionModal({
   const onSubmit = handleSubmit((values) => {
     mutation.mutate(values, {
       onSuccess: (result) => {
-        const tokens = formatNumber(values.tokens);
+        const count = formatNumber(Math.abs(values.tokens));
         const balance = formatNumber(result.balanceAfter);
+        const gains = isSpend ? values.tokens < 0 : values.tokens > 0;
         toast(
           "success",
-          isSpend
-            ? `${tokens} توکن از موجودی ${employee.fullName} خرج شد. موجودی جدید: ${balance} توکن`
-            : `${tokens} توکن به ${employee.fullName} اضافه شد. موجودی جدید: ${balance} توکن`,
+          gains
+            ? `${count} توکن به ${employee.fullName} اضافه شد. موجودی جدید: ${balance} توکن`
+            : `${count} توکن از موجودی ${employee.fullName} کسر شد. موجودی جدید: ${balance} توکن`,
         );
         onClose();
       },
@@ -121,6 +126,7 @@ export function TransactionModal({
               htmlFor="tokens"
               required
               error={errors.tokens?.message}
+              hint={isSpend ? undefined : "برای کسر توکن عدد منفی وارد کنید؛ در این حالت موجودی می‌تواند منفی شود."}
             >
               <div className="flex items-stretch gap-2">
                 <button
@@ -135,7 +141,7 @@ export function TransactionModal({
                   id="tokens"
                   type="number"
                   inputMode="numeric"
-                  min={1}
+                  min={MIN_TOKENS}
                   max={maxTokens}
                   step={1}
                   aria-invalid={Boolean(errors.tokens)}
@@ -188,7 +194,7 @@ export function TransactionModal({
                   id="amountToman"
                   type="number"
                   inputMode="numeric"
-                  min={1}
+                  min={-1000000000}
                   step={1}
                   aria-invalid={Boolean(errors.amountToman)}
                   className={inputClass}
@@ -206,7 +212,7 @@ export function TransactionModal({
                 >
                   {tokenValue === null
                     ? "…"
-                    : formatToman((Number.isFinite(tokens) ? Math.max(1, Math.trunc(tokens)) : 1) * tokenValue)}
+                    : formatToman((Number.isFinite(tokens) ? Math.trunc(tokens) : 0) * tokenValue)}
                 </output>
                 <p className="mt-1.5 text-xs text-muted">
                   مبلغ بر اساس مبلغ مبنا به‌صورت خودکار محاسبه و ثبت می‌شود.

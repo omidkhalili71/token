@@ -1,5 +1,5 @@
 import type { SessionDto, UserDto } from "@/lib/dto";
-import type { ChangePasswordInput, ForgotPasswordInput, LoginInput } from "@/lib/validation";
+import type { ChangePasswordInput, ForgotPasswordInput, LoginInput, ProfileUpdateInput } from "@/lib/validation";
 import { api } from "./api";
 import { clearSession, saveSession, setUser } from "./tokens";
 
@@ -31,4 +31,10 @@ export async function resetForgottenPassword(input: ForgotPasswordInput): Promis
 
 export async function changeCurrentPassword(input: ChangePasswordInput): Promise<void> {
   await api.patch("/api/auth/password", input);
+}
+
+export async function updateOwnProfile(input: ProfileUpdateInput): Promise<UserDto> {
+  const user = await api.patch<UserDto>("/api/auth/me", input);
+  setUser(user);
+  return user;
 }

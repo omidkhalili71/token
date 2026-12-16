@@ -41,6 +41,7 @@ export const users = sqliteTable("users", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   fullName: text("full_name").notNull(),
   mobile: text("mobile").notNull().unique(),
+  avatarUrl: text("avatar_url"),
   passwordHash: text("password_hash").notNull(),
   role: text("role", { enum: ["admin", "operator", "viewer"] })
     .notNull()

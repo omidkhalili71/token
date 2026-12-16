@@ -21,6 +21,17 @@ const mobileField = z
   .transform((value) => normalizeMobile(value))
   .refine((value): value is string => value !== null, "شماره موبایل باید ۱۱ رقم و با ۰۹ شروع شود.");
 
+/** در ویرایش پروفایل، شماره‌ی خالی یعنی «همان شماره‌ی قبلی»؛ حساب مدیر هم موبایل نیست. */
+const optionalMobileField = z
+  .string()
+  .trim()
+  .transform((value) => (value === "" ? undefined : normalizeMobile(value)))
+  .refine(
+    (value): value is string | undefined => value !== null,
+    "شماره موبایل باید ۱۱ رقم و با ۰۹ شروع شود.",
+  )
+  .optional();
+
 const passwordField = (message: string) =>
   z
     .string({ error: message })
@@ -118,6 +129,14 @@ export const changePasswordSchema = z
     path: ["confirmPassword"],
   });
 
+export const profileUpdateSchema = z
+  .object({
+    fullName: fullNameField,
+    mobile: optionalMobileField,
+    avatarUrl: avatarUrlField,
+  })
+  .strict();
+
 export const settingsUpdateSchema = z
   .object({
     tokenValueToman: z
@@ -139,13 +158,15 @@ export const transactionCreateSchema = z
     tokens: z
       .number("تعداد توکن باید عدد باشد.")
       .int("تعداد توکن باید عدد صحیح باشد.")
-      .min(1, "تعداد توکن باید حداقل ۱ باشد.")
-      .max(100000, "تعداد توکن حداکثر می‌تواند ۱۰۰٬۰۰۰ باشد."),
+      .min(-100000, "تعداد توکن نباید کمتر از ۱۰۰٬۰۰۰- باشد.")
+      .max(100000, "تعداد توکن حداکثر می‌تواند ۱۰۰٬۰۰۰ باشد.")
+      .refine((value) => value !== 0, "تعداد توکن نمی‌تواند صفر باشد."),
     amountToman: z
       .number("مبلغ باید عدد باشد.")
       .int("مبلغ باید عدد صحیح باشد.")
-      .min(1, "مبلغ باید بزرگ‌تر از صفر باشد.")
+      .min(-1000000000, "مبلغ خیلی کم است.")
       .max(1000000000, "مبلغ خیلی زیاد است.")
+      .refine((value) => value !== 0, "مبلغ نمی‌تواند صفر باشد.")
       .optional(),
     description: descriptionField,
   })
@@ -168,6 +189,8 @@ export type TransactionCreateInput = z.infer<typeof transactionCreateSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;
 export type ForgotPasswordInput = z.infer<typeof forgotPasswordSchema>;
 export type ChangePasswordInput = z.infer<typeof changePasswordSchema>;
+// `avatarUrl` روی خروجی به‌خاطر `transform` اجباری می‌شود، پس نوع ورودی برای فرم کلاینت دقیق‌تر است.
+export type ProfileUpdateInput = z.input<typeof profileUpdateSchema>;
 export type SettingsUpdateInput = z.infer<typeof settingsUpdateSchema>;
 
 export function expectedAmountToman(tokens: number, tokenValueToman = TOKEN_VALUE_TOMAN): number {

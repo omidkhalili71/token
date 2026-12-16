@@ -97,11 +97,69 @@ describe("قانون ۱ — سقف موجودی در مصرف", () => {
     }
   });
 
-  it("تعداد توکن صفر، منفی یا اعشاری از همان اسکیمای Zod رد می‌شود", async () => {
+  it("تعداد توکن صفر یا اعشاری از همان اسکیمای Zod رد می‌شود ولی عدد منفی پذیرفته است", async () => {
     const ali = await employeeByCode("1001");
-    for (const tokens of [0, -3, 2.5]) {
-      expect(() => transactionCreateSchema.parse({ employeeId: ali.id, type: "spend", tokens, description: "تست" })).toThrow();
+    const base = { employeeId: ali.id, type: "spend", description: "تست" };
+    for (const tokens of [0, 2.5]) {
+      expect(() => transactionCreateSchema.parse({ ...base, tokens })).toThrow();
     }
+    expect(transactionCreateSchema.parse({ ...base, tokens: -3 }).tokens).toBe(-3);
+  });
+});
+
+describe("قانون ۱ب — توکن منفی و بدهکار شدن", () => {
+  async function addEmployee(personnelCode: string, initialTokens: number) {
+    return createEmployee(db, {
+      fullName: `تست منفی ${personnelCode}`,
+      personnelCode,
+      status: "active",
+      avatarUrl: undefined,
+      initialTokens,
+    });
+  }
+
+  it("افزایشِ منفی موجودی را کم می‌کند و می‌تواند آن را زیر صفر ببرد", async () => {
+    const target = await addEmployee("1031", 3);
+    const result = await createTransaction(db, {
+      employeeId: target.id,
+      type: "grant",
+      tokens: -7,
+      description: "اصلاح ثبت اشتباه",
+    });
+
+    expect(result.balanceAfter).toBe(-4);
+    expect(result.amountToman).toBe(-7 * TOKEN_VALUE_TOMAN);
+    expect(await computeBalance(db, target.id)).toBe(-4);
+    expect((await employeeByCode("1031")).balance).toBe(-4);
+  });
+
+  it("مصرفِ مثبت همچنان تا سقف موجودی محدود است", async () => {
+    const target = await addEmployee("1032", 2);
+    expect(await thrownCode(() => spend(target.id, 3))).toBe("insufficient_balance");
+    expect(await computeBalance(db, target.id)).toBe(2);
+  });
+
+  it("مصرفِ منفی مثل بازگشت توکن موجودی را زیاد می‌کند", async () => {
+    const target = await addEmployee("1033", 5);
+    await spend(target.id, 5);
+    const result = await createTransaction(db, {
+      employeeId: target.id,
+      type: "spend",
+      tokens: -2,
+      description: "بازگشت توکن",
+    });
+    expect(result.balanceAfter).toBe(2);
+    expect(result.amountToman).toBe(-2 * TOKEN_VALUE_TOMAN);
+  });
+
+  it("تراکنش منفی جمع کارت‌ها را هم درست جابه‌جا می‌کند", async () => {
+    const target = await addEmployee("1034", 6);
+    const before = await getStats(db);
+    await createTransaction(db, { employeeId: target.id, type: "grant", tokens: -4, description: "کسر" });
+    const after = await getStats(db);
+
+    expect(after.grantedTokens).toBe(before.grantedTokens - 4);
+    expect(after.totalTokens).toBe(before.totalTokens - 4);
   });
 });
 

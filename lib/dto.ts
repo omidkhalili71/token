@@ -42,6 +42,7 @@ export type UserDto = {
   fullName: string;
   mobile: string;
   role: UserRole;
+  avatarUrl: string | null;
 };
 
 export type SessionDto = {

@@ -1,11 +1,11 @@
 import { eq } from "drizzle-orm";
 import { DEFAULT_PASSWORD } from "../config";
 import type { Db } from "../db";
-import { users } from "../db/schema";
+import { employees, users } from "../db/schema";
 import type { SessionDto, UserDto, UserRole } from "../dto";
 import { can, type Capability } from "../permissions";
-import type { ChangePasswordInput, ForgotPasswordInput, LoginInput } from "../validation";
-import { AppError } from "./errors";
+import type { ChangePasswordInput, ForgotPasswordInput, LoginInput, ProfileUpdateInput } from "../validation";
+import { AppError, uniqueViolationOn } from "./errors";
 import { hashPassword, verifyPassword, verifyPasswordOrPad } from "./passwords";
 import {
   issueSession,
@@ -14,6 +14,7 @@ import {
   revokeAllSessions,
   revokeOtherSessions,
   revokeSession,
+  userAvatarSql,
   type AuthenticatedSession,
 } from "./sessions";
 
@@ -51,9 +52,11 @@ export async function authenticate(db: Db, input: LoginInput, now = new Date()):
       fullName: users.fullName,
       mobile: users.mobile,
       role: users.role,
+      avatarUrl: userAvatarSql,
       passwordHash: users.passwordHash,
     })
     .from(users)
+    .leftJoin(employees, eq(employees.id, users.employeeId))
     .where(eq(users.mobile, input.identifier))
     .get();
 
@@ -62,7 +65,13 @@ export async function authenticate(db: Db, input: LoginInput, now = new Date()):
     throw new AppError("invalid_credentials", "شماره موبایل یا رمز عبور اشتباه است.", 401);
   }
 
-  const user: UserDto = { id: row.id, fullName: row.fullName, mobile: row.mobile, role: row.role };
+  const user: UserDto = {
+    id: row.id,
+    fullName: row.fullName,
+    mobile: row.mobile,
+    role: row.role,
+    avatarUrl: row.avatarUrl,
+  };
   return { ...(await issueSession(db, user.id, now)), user };
 }
 
@@ -125,6 +134,77 @@ export async function changePassword(
     .run();
 
   await revokeOtherSessions(db, session.user.id, session.sessionId, now);
+}
+
+export async function updateProfile(
+  db: Db,
+  session: AuthenticatedSession,
+  input: ProfileUpdateInput,
+  now = new Date(),
+): Promise<UserDto> {
+  const current = await db
+    .select({ id: users.id, mobile: users.mobile })
+    .from(users)
+    .where(eq(users.id, session.user.id))
+    .get();
+
+  if (!current) {
+    throw new AppError("unauthorized", "حساب کاربری شما پیدا نشد.", 401);
+  }
+
+  const mobile = input.mobile ?? current.mobile;
+
+  try {
+    await db.transaction(async (tx) => {
+      await tx
+        .update(users)
+        .set({ fullName: input.fullName, mobile, avatarUrl: input.avatarUrl ?? null })
+        .where(eq(users.id, current.id))
+        .run();
+
+      const linked = await tx
+        .select({ employeeId: users.employeeId })
+        .from(users)
+        .where(eq(users.id, current.id))
+        .get();
+
+      if (linked?.employeeId) {
+        await tx
+          .update(employees)
+          .set({ fullName: input.fullName })
+          .where(eq(employees.id, linked.employeeId))
+          .run();
+      }
+    });
+  } catch (error) {
+    if (uniqueViolationOn(error, "users.mobile")) {
+      throw new AppError("duplicate_mobile", "این شماره موبایل قبلاً ثبت شده است.", 409);
+    }
+    throw error;
+  }
+
+  // شماره موبایل همان شناسه‌ی ورود است، پس نشست‌های دیگر باطل می‌شوند و فقط همین مرورگر می‌ماند.
+  if (current.mobile !== mobile) {
+    await revokeOtherSessions(db, current.id, session.sessionId, now);
+  }
+
+  const saved = await db
+    .select({
+      id: users.id,
+      fullName: users.fullName,
+      mobile: users.mobile,
+      role: users.role,
+      avatarUrl: userAvatarSql,
+    })
+    .from(users)
+    .leftJoin(employees, eq(employees.id, users.employeeId))
+    .where(eq(users.id, current.id))
+    .get();
+
+  if (!saved) {
+    throw new AppError("unauthorized", "حساب کاربری شما پیدا نشد.", 401);
+  }
+  return saved;
 }
 
 export async function createUserAccount(

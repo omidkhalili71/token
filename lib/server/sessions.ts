@@ -1,8 +1,8 @@
 import { createHash, randomBytes } from "node:crypto";
-import { and, eq, gt, isNull, ne } from "drizzle-orm";
+import { and, eq, gt, isNull, ne, sql } from "drizzle-orm";
 import { ACCESS_TOKEN_TTL_MS, REFRESH_TOKEN_TTL_MS } from "../config";
 import type { Db } from "../db";
-import { sessions, users } from "../db/schema";
+import { employees, sessions, users } from "../db/schema";
 import type { UserDto } from "../dto";
 
 export type IssuedTokens = {
@@ -50,7 +50,11 @@ type SessionRow = {
   fullName: string;
   mobile: string;
   role: UserDto["role"];
+  avatarUrl: string | null;
 };
+
+/** عکس پروفایل کاربر؛ اگر خودش عکسی ست نکرده باشد، عکس رکورد همکارش استفاده می‌شود. */
+export const userAvatarSql = sql<string | null>`coalesce(${users.avatarUrl}, ${employees.avatarUrl})`;
 
 const sessionColumns = {
   sessionId: sessions.id,
@@ -58,12 +62,19 @@ const sessionColumns = {
   fullName: users.fullName,
   mobile: users.mobile,
   role: users.role,
+  avatarUrl: userAvatarSql,
 } as const;
 
 function toAuthenticatedSession(row: SessionRow): AuthenticatedSession {
   return {
     sessionId: row.sessionId,
-    user: { id: row.userId, fullName: row.fullName, mobile: row.mobile, role: row.role },
+    user: {
+      id: row.userId,
+      fullName: row.fullName,
+      mobile: row.mobile,
+      role: row.role,
+      avatarUrl: row.avatarUrl,
+    },
   };
 }
 
@@ -72,6 +83,7 @@ export async function resolveAccessToken(db: Db, token: string, now = new Date()
     .select(sessionColumns)
     .from(sessions)
     .innerJoin(users, eq(users.id, sessions.userId))
+    .leftJoin(employees, eq(employees.id, users.employeeId))
     .where(
       and(
         eq(sessions.accessTokenHash, tokenHash(token)),
@@ -89,6 +101,7 @@ export async function resolveRefreshToken(db: Db, token: string, now = new Date(
     .select(sessionColumns)
     .from(sessions)
     .innerJoin(users, eq(users.id, sessions.userId))
+    .leftJoin(employees, eq(employees.id, users.employeeId))
     .where(
       and(
         eq(sessions.refreshTokenHash, tokenHash(token)),

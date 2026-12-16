@@ -46,7 +46,8 @@ npm run dev
 
 `next start` به‌تنهایی migration اجرا نمی‌کند.
 روی DB ای که از نسخه‌ی قبل مانده، قبل از استارت یک‌بار `npm run build` یا `npm run db:migrate` بزنید؛
-وگرنه جدول `settings` وجود ندارد و هر مسیرِ وابسته به مبلغ مبنا `500` می‌دهد.
+وگرنه جدول `settings` وجود ندارد و هر مسیرِ وابسته به مبلغ مبنا `500` می‌دهد، و ستون `users.avatar_url`
+(migration `0005_user_avatar.sql`) نبود، خطای `no such column` می‌دهد.
 
 ## ساختار پوشه‌ها
 
@@ -70,7 +71,7 @@ tests/        تست‌های Vitest (قوانین کسب‌وکار، API، ا�
 - `api/auth/refresh/route.ts` — `POST` تازه‌سازی؛ نشست قبلی را باطل و جفت جدید می‌سازد.
 - `api/auth/forgot-password/route.ts` — `POST` بازنشانی رمز آن شماره به پیش‌فرض، باطل‌کردن همه‌ی نشست‌هایش و برگرداندن خودِ رمز در پاسخ.
 - `api/auth/logout/route.ts` — `POST` خروج؛ نشست را باطل می‌کند (بدون توکن هم ۲۰۰ می‌دهد).
-- `api/auth/me/route.ts` — `GET` کاربر جاری.
+- `api/auth/me/route.ts` — `GET` کاربر جاری، `PATCH` ویرایش پروفایلِ همان کاربر (نام، عکس، موبایل).
 - `api/auth/password/route.ts` — `PATCH` تغییر رمز؛ رمز فعلی را سمت سرور می‌سنجد.
 - `api/employees/route.ts` — `GET` لیست با `?search=`، `POST` افزودن همکار.
 - `api/employees/[id]/route.ts` — `PATCH` ویرایش، `DELETE` حذف نرم.
@@ -89,7 +90,7 @@ tests/        تست‌های Vitest (قوانین کسب‌وکار، API، ا�
 ### `lib/`
 
 - `validation.ts` — اسکیماهای Zod، مشترک بین فرم کلاینت و `parse` سرور (قانون: یک تعریف، دو مصرف). نرمال‌سازی موبایل به فرم `09xxxxxxxxx` اینجا است.
-- `db/schema.ts` — جداول `employees`، `transactions`، `users`، `sessions` و `settings` (Drizzle). ستون `users.role` نقش را نگه می‌دارد. `settings` تک‌ردیفه است (`id = 1`) و `token_value_toman` در آن نرخ واقعی توکن است.
+- `db/schema.ts` — جداول `employees`، `transactions`، `users`، `sessions` و `settings` (Drizzle). ستون `users.role` نقش را نگه می‌دارد و `users.avatar_url` عکس پروفایل خود کاربر. `settings` تک‌ردیفه است (`id = 1`) و `token_value_toman` در آن نرخ واقعی توکن است.
 - `db/index.ts` — کلاینت libsql و singletonِ کش‌شده‌ی `getDb()`/`closeDb()`. آدرس‌های `file:` و `:memory:` بی‌`TURSO_AUTH_TOKEN` کار می‌کنند.
 - `db/bootstrap.ts` — اجرای migration و تضمین حساب مدیر و ردیف `settings` در هنگام استارت (بدون داده‌ی نمونه).
 - `db/seed.ts` — تضمین حساب مدیر پیش‌فرض (`ensureDefaultAdmin`) و ردیف `settings` با نرخ اولیه (`ensureDefaultSettings`) و ساخت حساب کاربری (`ensureUserAccount`، idempotent). داده‌ی نمونه‌ای در برنامه نیست.
@@ -97,8 +98,8 @@ tests/        تست‌های Vitest (قوانین کسب‌وکار، API، ا�
 - `server/settings.ts` — `readTokenValueToman`/`amountTomanFor`/`getSettings`/`updateSettings`. نرخ داخل همان `db.transaction` نوشته‌ی تراکنش خوانده می‌شود تا مبلغ و نرخ یک‌زمان ثبت شوند.
 - `server/reset.ts` — `clearTransactions`؛ فقط `delete from transactions` داخل یک transaction و برگرداندن تعداد.
 - `server/employees.ts`، `server/transactions.ts`، `server/stats.ts` — کوئری‌ها و قوانین. `employees` حساب کاربری همکار (`users.mobile`) را هم می‌خواند و هم می‌سازد.
-- `server/auth.ts` — `authenticate`/`refreshSession`/`logout`/`changePassword` و `requireSession`/`requireCapability`.
-- `server/sessions.ts` — توکن‌های تصادفی ۲۵۶ بیتی؛ فقط هش SHA-۲۵6 آن‌ها در DB می‌ماند.
+- `server/auth.ts` — `authenticate`/`refreshSession`/`logout`/`changePassword`/`updateProfile` و `requireSession`/`requireCapability`.
+- `server/sessions.ts` — توکن‌های تصادفی ۲۵۶ بیتی؛ فقط هش SHA-۲۵6 آن‌ها در DB می‌ماند. `userAvatarSql` همان‌جا تعریف شده (`coalesce(users.avatar_url, employees.avatar_url)`) و login/refresh/me همه از یک قطعه SQL عکس را می‌خوانند.
 - `server/passwords.ts` — هش `scrypt` با پارامترهای ذخیره‌شده در رشته، و مقایسه‌ی زمان‌ثابت (برای کاربر ناشناس هم padding می‌شود تا زمان ورود oneof نشود).
 - `server/balance.ts` — هسته‌ی قانون موجودی: خوانش و نوشتن داخل یک `db.transaction`.
 - `server/errors.ts` — `AppError` و کدهای دامنه (`unauthorized`، `insufficient_balance`، …).
@@ -106,7 +107,7 @@ tests/        تست‌های Vitest (قوانین کسب‌وکار، API، ا�
 - `client/queries.ts` — هوک‌های TanStack Query (است، لیست، تاریخچه) و mutation ها.
 - `client/api.ts` — `fetch` کوچک با `Authorization: Bearer`، یک تلاش مجدد بعد از `401` و تازه‌سازی single-flight.
 - `client/tokens.ts` — نگه‌داری نشست در `localStorage` و انتشار تغییر وضعیت برای `useSyncExternalStore`.
-- `client/session.ts` — اکشن‌های `signIn`/`signOut`/`fetchCurrentUser`/`changeCurrentPassword`.
+- `client/session.ts` — اکشن‌های `signIn`/`signOut`/`fetchCurrentUser`/`changeCurrentPassword`/`updateOwnProfile`.
 - `client/use-auth.ts` — هوک وضعیت نشست.
 - `client/jalali.ts` — لایه‌ی شمسی: تبدیل UTC↔شمسی و شبکه‌ی ماه تقویم.
 - `client/use-debounced-value.ts` — تأخیر ۳۰۰ms روی جستجو.
@@ -117,14 +118,15 @@ tests/        تست‌های Vitest (قوانین کسب‌وکار، API، ا�
 ### `components/`
 
 - `dashboard.tsx` — مالح state صفحه: جستجو، فیلترها، صفحه‌بندی و اینکه کدام مودال باز است.
-- `dashboard-header.tsx` — عنوان و منوی کاربر بالای صفحه (تغییر رمز عبور، مبلغ مبنا فقط برای مدیر، پاک کردن تراکنش‌ها، خروج) با نام و نقش کاربر جاری.
+- `dashboard-header.tsx` — عنوان و منوی کاربر بالای صفحه (ویرایش پروفایل، تغییر رمز عبور، مبلغ مبنا فقط برای مدیر، پاک کردن تراکنش‌ها، خروج) با نام و نقش کاربر جاری و آواتار او.
 - `session-gate.tsx` — تا نشست با `/api/auth/me` تأیید نشود داشبورد را نشان نمی‌دهد؛ بدون نشست به `/login` می‌رود.
 - `login-form.tsx` — فرم ورود (موبایل و رمز) با پیام خطای سرور.
 - `change-password-modal.tsx` — رمز فعلی، رمز جدید و تکرار آن؛ اعتبارسنجی در فرم و مجدد سمت سرور.
+- `profile-modal.tsx` — ویرایش پروفایلِ خودِ کاربر (نام، عکس، و موبایل به‌صورت اختیاری) با پیش‌نمایش زنده‌ی آواتار؛ برای همه‌ی نقش‌ها باز است.
 - `action-menu.tsx` — منوی کشویی مشترک (موقعیت `fixed` با اصلاح اختلاف مبدأ در RTL، Esc و کلیدهای جهت‌دار، بستن با کلیک بیرون یا اسکرول).
 - `employees-section.tsx` / `transactions-section.tsx` — دو جدول اصلی. در جدول همکاران، «ویرایش» و «حذف» در منوی سه‌نقطه‌ی انتهای هر ردیف هستند؛ اگر نقش جاری هیچ‌کدام را نداشته باشد کل منو نمایش داده نمی‌شود.
 - `stat-cards.tsx` — چهار کارت آماری.
-- `transaction-modal.tsx` — خرج/ثبت توکن (stepper + توضیح الزامی + مبلغ تومانی). مبلغ از `useSettings()` زنده گرفته می‌شود؛ تا نرخ لود نشده فیلدها و دکمه ثبت غیرفعال‌اند.
+- `transaction-modal.tsx` — خرج/ثبت توکن (stepper + توضیح الزامی + مبلغ تومانی). تعداد توکن علامت‌دار است: در حالت «ثبت توکن» عدد منفی مجاز است و سقف `min` روی `−۱۰۰۰۰۰` است؛ در حالت «خرج توکن» فقط عدد مثبت با سقف موجودی سنجیده می‌شود. مبلغ از `useSettings()` زنده گرفته می‌شود؛ تا نرخ لود نشده فیلدها و دکمه ثبت غیرفعال‌اند.
 - `token-value-modal.tsx` — مبلغ مبنا (فقط مدیر): یک عدد تومان، پیش‌نمایش «۱۰ توکن = X تومان» و ذخیره با `PATCH /api/settings`.
 - `clear-transactions-modal.tsx` — تأیید پاک کردن تراکنش‌ها (فقط مدیر، با `data:reset`).
 - `employee-modal.tsx` — افزودن و ویرایش همکار (یک کامپوننت، دو حالت)؛ موبایل و نقش کاربری اینجا انتخاب می‌شود و نقش روی همان حساب اعمال می‌شود (بی‌موبایل حسابی ساخته نمی‌شود).
@@ -141,7 +143,12 @@ tests/        تست‌های Vitest (قوانین کسب‌وکار، API، ا�
 - نقش فقط هنگام ساخت یا ویرایش همکار و فقط توسط مدیر (دارای `employee:create`/`employee:update`) قابل انتخاب است.
 - تغییر رمز عبور، رمز فعلی را سمت سرور می‌سنجد (`invalid_credentials` با `403`) و بقیه‌ی نشست‌های همان کاربر را باطل می‌کند.
 - با حذف همکار، حساب کاربری و نشست‌های او هم پاک می‌شوند؛ تراکنش‌هایش می‌ماند.
-- موجودی نمی‌تواند منفی شود؛ درخواست مستقیم API هم رد می‌شود (`insufficient_balance`).
+- تعداد توکن علامت‌دار است: در تراکنش «افزایش» عدد منفی مجاز است و موجودی می‌تواند زیر صفر برود (بدهکار شدن عمداً ممکن است). فقط مصرفِ مثبت با موجودی سنجیده می‌شود؛ اگر موجودی کمتر باشد `400` با کد `insufficient_balance` می‌دهد، پس درخواست مستقیم API هم نمی‌تواند از موجودی عبور کند.
+- مبلغ تومانی همان علامت تعداد توکن را می‌گیرد (`−۴` توکن = `−۴۰۰٬۰۰۰` تومان) و در تاریخچه همین‌طور نمایش داده می‌شود.
+- هر کاربر (بدون نیاز به نقش خاص) پروفایل خودش را با `PATCH /api/auth/me` ویرایش می‌کند: نام، عکس و موبایل. موبایل اختیاری است چون شناسه‌ی ورودِ حساب `admin` شماره نیست؛ خالی گذاشتنش یعنی «همان شماره‌ی قبلی».
+- اگر در ویرایش پروفایل شماره‌ی موبایل عوض شود، آن شماره شناسه‌ی ورود است: بقیه‌ی نشست‌های همان کاربر باطل می‌شوند و فقط همان مرورگر وارد می‌ماند. شماره‌ی تکراری `409` با کد `duplicate_mobile` می‌دهد.
+- نام در همان درخواست روی رکورد همکارِ متصل (`users.employee_id`) هم نوشته می‌شود تا لیست و تاریخچه دو نسخه‌ی متفاوت از یک نفر نشان ندهند.
+- عکس آواتار کاربر `coalesce(users.avatar_url, employees.avatar_url)` است: اگر خودش عکسی ست نکند، عکس رکورد همکارش نمایش داده می‌شود و اگر هیچ‌کدام نبود، حروف اول نام.
 - تراکنش بدون توضیح رد می‌شود.
 - مبلغ تومانیِ تراکنش را سرور محاسبه می‌کند (`توکن × مبلغ مبنا`)؛ کلاینت آن را ارسال نمی‌کند. نرخ از `settings.token_value_toman` داخل همان transaction خوانده می‌شود، پس مبلغ ثبت‌شده دیگر با تغییر نرخ عوض نمی‌شود.
 - مبلغ مبنا را فقط مدیر (`settings:write`) می‌تواند عوض کند؛ بقیه‌ی نقش‌ها با `GET /api/settings` فقط نرخ جاری را می‌خوانند (برای پیش‌نمایش فرم).
@@ -158,11 +165,11 @@ tests/        تست‌های Vitest (قوانین کسب‌وکار، API، ا�
 npm test
 ```
 
-۹۸ تست در هفت فایل:
+۱۰۸ تست در هفت فایل:
 
-- `tests/business-rules.test.ts` — قوانین موجودی، حذف نرم، جستجو با هر دو نوع رقم، فیلترها.
+- `tests/business-rules.test.ts` — قوانین موجودی، توکن منفی و بدهکار شدن، حذف نرم، جستجو با هر دو نوع رقم، فیلترها.
 - `tests/api.test.ts` — صدا زدن مستقیم route handler ها با `new Request(...)` و هدر `Authorization` روی یک DB موقت.
-- `tests/auth.test.ts` — ورود، `401` بدون توکن، تازه‌سازی و باطل شدن جفت قبلی، خروج، تغییر رمز و اثر آن روی نشست‌های دیگر، بازنشانی رمز فراموش‌شده، حساب خودکار همکار.
+- `tests/auth.test.ts` — ورود، `401` بدون توکن، تازه‌سازی و باطل شدن جفت قبلی، خروج، تغییر رمز و اثر آن روی نشست‌های دیگر، بازنشانی رمز فراموش‌شده، حساب خودکار همکار، و `PATCH /api/auth/me` (عکس، هم‌نام‌سازی رکورد همکار، موبایل خالی/تکراری/مغیّر و اثرش روی نشست‌ها).
 - `tests/rbac.test.ts` — ماتریس `can`، `403` برای نقش‌های پایین‌تر روی هر endpoint (از جمله `PATCH /api/settings`)، ساخت همکار با نقش، ارتقا/تنزل نقش و اثر فوری آن روی نشست صادرشده.
 - `tests/settings.test.ts` — دسترسی به مبلغ مبنا، اعتبارسنجی عدد، و اینکه نرخ جدید روی تراکنش افزایش/خرج و موجودی اولیه اثر می‌گذارد ولی مبلغ تراکنش‌های قبلی را تغییر نمی‌دهد.
 - `tests/reset.test.ts` — پاک کردن فقط تراکنش‌ها: صفر شدن موجودی‌ها و کارت‌ها، ماندن همکاران و سالم ماندن نشستِ کاربرِ واردشده.

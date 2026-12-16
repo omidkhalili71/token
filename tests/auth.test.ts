@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { DEFAULT_PASSWORD } from "@/lib/config";
 import type { Db } from "@/lib/db";
-import { users } from "@/lib/db/schema";
+import { employees, users } from "@/lib/db/schema";
 import { ensureDefaultAdmin } from "@/lib/db/seed";
 import { createTestDb, seedSampleData, type TestDb } from "./fixtures";
 import type { SessionDto, UserDto } from "@/lib/dto";
@@ -128,6 +128,112 @@ describe("GET /api/auth/me", () => {
     const { accessToken } = await signInAsAdmin();
     const user = await jsonOf<UserDto>(await meRoute.GET(withToken(accessToken)("/auth/me")));
     expect(user.fullName).toBe("مدیر سیستم");
+  });
+});
+
+describe("PATCH /api/auth/me", () => {
+  function profileRequest(accessToken: string, body: unknown) {
+    return new Request(url("/auth/me"), {
+      method: "PATCH",
+      headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  }
+
+  async function signIn(identifier: string): Promise<SessionDto> {
+    return jsonOf<SessionDto>(await loginRoute.POST(post("/auth/login", { identifier, password: DEFAULT_PASSWORD })));
+  }
+
+  async function employeeNameByCode(code: string): Promise<string | undefined> {
+    const row = await testDb.db
+      .select({ fullName: employees.fullName })
+      .from(employees)
+      .where(eq(employees.personnelCode, code))
+      .get();
+    return row?.fullName;
+  }
+
+  it("نام و عکس خودش را عوض می‌کند و نام رکورد همکار هم می‌آید", async () => {
+    const mobile = await createSpareAccount("09126667788", "سمیرا یوسفی", "1013");
+    const { accessToken } = await signIn(mobile);
+
+    const saved = await jsonOf<UserDto>(
+      await meRoute.PATCH(profileRequest(accessToken, { fullName: "سمیرا یوسفی‌پور", mobile, avatarUrl: "https://cdn.test/x.png" })),
+    );
+    expect(saved.fullName).toBe("سمیرا یوسفی‌پور");
+    expect(saved.avatarUrl).toBe("https://cdn.test/x.png");
+    expect(saved.role).toBe("viewer");
+    expect((await jsonOf<UserDto>(await meRoute.GET(withToken(accessToken)("/auth/me")))).avatarUrl).toBe("https://cdn.test/x.png");
+    expect(await employeeNameByCode("1013")).toBe("سمیرا یوسفی‌پور");
+
+    const cleared = await jsonOf<UserDto>(await meRoute.PATCH(profileRequest(accessToken, { fullName: saved.fullName, mobile })));
+    expect(cleared.avatarUrl).toBeNull();
+    expect(await employeeNameByCode("1013")).toBe("سمیرا یوسفی‌پور");
+  });
+
+  it("عکس رکورد همکار، پیش‌فرض پروفایل کاربر است", async () => {
+    const adminToken = (await signInAsAdmin()).accessToken;
+    const mobile = "09121113355";
+    const res = await employeesRoute.POST(
+      new Request(url("/employees"), {
+        method: "POST",
+        headers: { authorization: `Bearer ${adminToken}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          fullName: "الهام شرعی",
+          personnelCode: "1017",
+          mobile,
+          status: "active",
+          avatarUrl: "https://cdn.test/team.png",
+        }),
+      }),
+    );
+    expect(res.status).toBe(201);
+    expect((await signIn(mobile)).user.avatarUrl).toBe("https://cdn.test/team.png");
+  });
+
+  it("بدون توکن 401 و موبایل نامعتبر 422 می‌دهد و نام را خراب نمی‌کند", async () => {
+    expect((await meRoute.PATCH(new Request(url("/auth/me"), { method: "PATCH", body: "{}" }))).status).toBe(401);
+
+    const { accessToken } = await signInAsAdmin();
+    expect((await meRoute.PATCH(profileRequest(accessToken, { fullName: " ", mobile: "12345" }))).status).toBe(422);
+    expect((await jsonOf<UserDto>(await meRoute.GET(withToken(accessToken)("/auth/me")))).fullName).toBe("مدیر سیستم");
+  });
+
+  it("شناسه‌ی غیرموبایلی (حساب مدیر) با خالی‌گذاشتن فیلد شماره دست نمی‌خورد", async () => {
+    const { accessToken } = await signInAsAdmin();
+    const saved = await jsonOf<UserDto>(
+      await meRoute.PATCH(
+        profileRequest(accessToken, { fullName: "مدیر سیستم", mobile: "", avatarUrl: "https://cdn.test/admin.png" }),
+      ),
+    );
+    expect(saved.mobile).toBe("admin");
+    expect(saved.avatarUrl).toBe("https://cdn.test/admin.png");
+    expect((await jsonOf<UserDto>(await meRoute.GET(withToken(accessToken)("/auth/me")))).mobile).toBe("admin");
+    expect((await loginRoute.POST(post("/auth/login", { identifier: "admin", password: DEFAULT_PASSWORD }))).status).toBe(200);
+  });
+
+  it("شماره‌ی تکراری 409 می‌دهد و شماره‌ی قبلی می‌ماند", async () => {
+    const mine = await createSpareAccount("09127778899", "پیمان نادری", "1014");
+    const taken = await createSpareAccount("09128889900", "شهاب رستمی", "1015");
+    const { accessToken } = await signIn(mine);
+
+    const res = await meRoute.PATCH(profileRequest(accessToken, { fullName: "پیمان نادری", mobile: taken }));
+    expect(res.status).toBe(409);
+    expect((await jsonOf<{ error: { code: string } }>(res)).error.code).toBe("duplicate_mobile");
+    expect((await jsonOf<UserDto>(await meRoute.GET(withToken(accessToken)("/auth/me")))).mobile).toBe(mine);
+  });
+
+  it("با تغییر موبایل، نشست‌های دیگر باطل و همین نشست سالم می‌ماند", async () => {
+    const mobile = await createSpareAccount("09129990011", "مهسا بهرامی", "1016");
+    const current = await signIn(mobile);
+    const other = await signIn(mobile);
+    const next = "09129990022";
+
+    expect((await meRoute.PATCH(profileRequest(current.accessToken, { fullName: "مهسا بهرامی", mobile: next }))).status).toBe(200);
+    expect((await employeesRoute.GET(withToken(other.accessToken)("/employees"))).status).toBe(401);
+    expect((await meRoute.GET(withToken(current.accessToken)("/auth/me"))).status).toBe(200);
+    expect((await loginRoute.POST(post("/auth/login", { identifier: mobile, password: DEFAULT_PASSWORD }))).status).toBe(401);
+    expect((await signIn(next)).user.mobile).toBe(next);
   });
 });
 

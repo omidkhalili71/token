@@ -55,7 +55,14 @@ function sweepStaleRuns(): void {
     const pid = Number(/^db-(\d+)-/.exec(entry)?.[1]);
     if (!pid || pid === process.pid) continue;
     const dir = path.join(TEMP_ROOT, entry);
-    if (now - fs.statSync(dir).mtimeMs < STALE_AFTER_MS || isPidAlive(pid)) continue;
+    let mtimeMs: number;
+    try {
+      mtimeMs = fs.statSync(dir).mtimeMs;
+    } catch {
+      // worker موازیِ همان اجرا دقیقاً بین readdir و stat همین پوشه را جاروب کرده است.
+      continue;
+    }
+    if (now - mtimeMs < STALE_AFTER_MS || isPidAlive(pid)) continue;
     removeDir(dir);
   }
 }
