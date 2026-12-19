@@ -8,6 +8,8 @@ import { useEmployees } from "@/lib/client/queries";
 import { useCan } from "@/lib/client/use-auth";
 import { formatNumber, toPersianDigits } from "@/lib/format";
 import type { EmployeeDto } from "@/lib/dto";
+import { useMemo, useState } from "react";
+import { SortIcon } from "./Sort-icon";
 
 export type EmployeeActions = {
   onAdd: () => void;
@@ -16,6 +18,8 @@ export type EmployeeActions = {
   onSpend: (employee: EmployeeDto) => void;
   onGrant: (employee: EmployeeDto) => void;
 };
+
+type SortDirection = "none" | "asc" | "desc";
 
 type RowPermissions = {
   canWrite: boolean;
@@ -34,6 +38,7 @@ export function EmployeesSection({
   onSearchChange: (value: string) => void;
   actions: EmployeeActions;
 }) {
+  const [sortDirection, setSortDirection] = useState<SortDirection>("none");
   const canCreate = useCan("employee:create");
   const permissions: RowPermissions = {
     canWrite: useCan("transaction:write"),
@@ -41,9 +46,23 @@ export function EmployeesSection({
     canDelete: useCan("employee:delete"),
   };
   const { data, isPending, isError, refetch } = useEmployees(search);
-  const items = data?.items ?? [];
+  const rawItems = data?.items ?? [];
+
+  const items = useMemo(() => {
+    if (sortDirection === "none") return rawItems;
+    const sorted = [...rawItems].sort((a, b) =>
+      sortDirection === "asc" ? a.balance - b.balance : b.balance - a.balance
+    );
+    return sorted;
+  }, [rawItems, sortDirection]);
   const hasRowActions = permissions.canWrite || permissions.canUpdate || permissions.canDelete;
   const headers = hasRowActions ? HEADERS : HEADERS.slice(0, -1);
+
+  function toggleSort() {
+    setSortDirection((prev) =>
+      prev === "none" ? "desc" : prev === "desc" ? "asc" : "none"
+    );
+  }
 
   return (
     <SectionCard className="p-4 sm:p-5">
@@ -77,11 +96,30 @@ export function EmployeesSection({
         <table className="w-full min-w-190 border-collapse text-sm">
           <thead>
             <tr className="bg-canvas/70 text-xs text-muted">
-              {headers.map((header) => (
-                <th key={header} scope="col" className="px-3 py-3 text-start font-bold first:rounded-s-xl last:rounded-e-xl">
-                  {header}
-                </th>
-              ))}
+              {headers.map((header, index) => {
+                const isTokenColumn = header === "تعداد توکن";
+                return (
+                  <th
+                    key={header}
+                    scope="col"
+                    className="px-3 py-3 text-start font-bold first:rounded-s-xl last:rounded-e-xl"
+                  >
+                    {isTokenColumn ? (
+                      <button
+                        type="button"
+                        onClick={toggleSort}
+                        className="inline-flex items-center gap-1 font-bold transition hover:text-ink"
+                        title="مرتب‌سازی بر اساس تعداد توکن"
+                      >
+                        {header}
+                        <SortIcon direction={sortDirection} />
+                      </button>
+                    ) : (
+                      header
+                    )}
+                  </th>
+                );
+              })}
             </tr>
           </thead>
 
